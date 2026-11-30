@@ -1,0 +1,140 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { refresh } from "next/cache";
+import { db } from "@/lib/db";
+import { daysBetween, isDay, longDay, rangeLabel, weekday } from "@/lib/dates";
+import { actionContext, withMessage } from "@/lib/page";
+import { logActivity } from "@/lib/settings";
+import { acceptTrade, createTrade, declineTrade, spinTrade, type TradeKind } from "@/lib/trades";
+import { castVote, createProposal } from "@/lib/votes";
+import type { FormState } from "./auth";
+
+const num = (fd: FormData, key: string) => Number(fd.get(key)) || 0;
+const text = (fd: FormData, key: string, max = 200) => String(fd.get(key) ?? "").trim().slice(0, max);
+
+// ---------- trades ----------
+
+export async function requestTrade(fd: FormData) {
+  const { user, today } = await actionContext({ role: "member" });
+  const kind = String(fd.get("kind")) as TradeKind;
+  if (!["swap", "cover", "spin"].includes(kind)) redirect("/week");
+  const error = await db.tx((q) =>
+    createTrade(q, kind, user.id, num(fd, "to_user"), num(fd, "assignment"), num(fd, "to_assignment") || null, today),
+  );
+  if (error) redirect(withMessage(`/a/${num(fd, "assignment")}`, error));
+  redirect(withMessage("/trades", kind === "spin" ? "Challenge sent. If they say yes, the wheel decides." : "Request sent."));
+}
+
+export async function respondTrade(fd: FormData) {
+  const { user, today } = await actionContext({ role: "member" });
+  const tradeId = num(fd, "trade");
+  if (fd.get("answer") === "yes") {
+    const [t] = await db.query<{ kind: string }>("SELECT kind FROM trades WHERE id = $1", [tradeId]);
+    const error = await db.tx((q) => acceptTrade(q, tradeId, user.id, today));
+    if (error) redirect(withMessage("/trades", error));
+    if (t?.kind === "spin") redirect(`/wheel/${tradeId}`);
+    redirect(withMessage("/trades", "Done. The week is updated."));
+  }
+  await db.tx((q) => declineTrade(q, tradeId, user.id));
+  refresh();
+}
+
+export async function spin(tradeId: number): Promise<{ loser: number } | { error: string }> {
+  const { user, today } = await actionContext({ role: "member" });
+  return db.tx((q) => spinTrade(q, tradeId, user.id, today));
+}
+
+// ---------- votes ----------
+
+export async function proposeDayOff(_prev: FormState, fd: FormData): Promise<FormState> {
+  const { user, today } = await actionContext({ role: "member" });
+  const from = String(fd.get("from") ?? "");
+  const to = String(fd.get("to") ?? "") || from;
+  if (!isDay(from) || !isDay(to)) return { error: "Pick the first and last day." };
+  if (from < today) return { error: "Days off can't be in the past." };
+  if (to < from) return { error: "The last day is before the first." };
+  if (daysBetween(from, to) > 30) return { error: "Keep it to a month at most." };
+  const reason = text(fd, "reason");
+
+  const result = await db.tx((q) =>
+    createProposal(q, user.id, { kind: "day_off", from, to, reason }, `Day off · ${rangeLabel(from, to)}`, reason),
+  );
+  redirect(withMessage("/votes", result === "passed" ? "Passed. Enjoy the day off." : "Sent. Everyone has to say yes."));
+}
+
+export async function proposeDayChange(_prev: FormState, fd: FormData): Promise<FormState> {
+  const { user, today } = await actionContext({ role: "member" });
+  const day = String(fd.get("day") ?? "");
+  if (!isDay(day) || day < today) return { error: "That day has already passed." };
+
+  const chores = await db.query<{ id: number; name: string; counts: number[] }>(
+    "SELECT id, name, counts FROM chores WHERE active ORDER BY sort, id",
+  );
+  const overrides = new Map(
+    (await db.query<{ chore_id: number; count: number }>("SELECT chore_id, count FROM day_overrides WHERE day = $1", [day])).map(
+      (r) => [r.chore_id, r.count],
+    ),
+  );
+  const weekdayIdx = weekday(day);
+
+  const counts: Record<string, number> = {};
+  const changes: string[] = [];
+  for (const c of chores) {
+    const raw = fd.get(`count_${c.id}`);
+    if (raw === null) continue;
+    const value = Math.max(0, Math.min(6, Math.floor(Number(raw) || 0)));
+    const current = overrides.get(c.id) ?? c.counts[weekdayIdx] ?? 0;
+    if (value !== current) {
+      counts[c.id] = value;
+      changes.push(`${c.name} ${current} → ${value}`);
+    }
+  }
+  const away = fd.get("away") === "on";
+  if (!changes.length && !away) return { error: "Nothing changed yet. Use + and − to change the chores." };
+  if (away) changes.push(`${user.name} away`);
+
+  const reason = text(fd, "reason");
+  const result = await db.tx((q) =>
+    createProposal(
+      q,
+      user.id,
+      { kind: "day_change", day, counts, awayUserId: away ? user.id : null, note: reason },
+      `${longDay(day)}: ${changes.join(", ")}`,
+      reason,
+    ),
+  );
+  redirect(withMessage("/votes", result === "passed" ? "Passed. The day is updated." : "Sent for a vote."));
+}
+
+export async function vote(fd: FormData) {
+  const { user } = await actionContext({ role: "member" });
+  const result = await db.tx((q) => castVote(q, num(fd, "proposal"), user.id, fd.get("answer") === "yes"));
+  redirect(
+    withMessage(
+      "/votes",
+      result === "passed" ? "That did it. The vote passed." : result === "failed" ? "The vote didn't pass." : "Vote counted.",
+    ),
+  );
+}
+
+export async function cancelProposal(fd: FormData) {
+  const { user } = await actionContext({ role: "member" });
+  await db.query(
+    "UPDATE proposals SET status = 'cancelled', decided_at = now() WHERE id = $1 AND created_by = $2 AND status = 'open'",
+    [num(fd, "proposal"), user.id],
+  );
+  refresh();
+}
+
+// ---------- feedback ----------
+
+export async function sendFeedback(_prev: FormState, fd: FormData): Promise<FormState> {
+  const { user } = await actionContext();
+  const kind = ["feedback", "idea", "problem"].includes(String(fd.get("kind"))) ? String(fd.get("kind")) : "feedback";
+  const message = text(fd, "message", 2000);
+  if (!message) return { error: "Write something first." };
+  await db.query("INSERT INTO feedback (user_id, kind, message) VALUES ($1, $2, $3)", [user.id, kind, message]);
+  await logActivity(db.query, user.id, kind === "idea" ? "suggested a new idea" : kind === "problem" ? "reported a problem" : "sent feedback");
+  return { ok: "Sent to the admin. Thanks!" };
+}

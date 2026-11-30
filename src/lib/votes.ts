@@ -1,6 +1,6 @@
 import type { Q } from "./db";
 import { addDays, eachDay, horizonFor, todayIn } from "./dates";
-import { replanFrom } from "./scheduler";
+import { loadChores, loadOverrides, replanFrom, slotCount } from "./scheduler";
 import type { ChoreDraft } from "./chore-types";
 import { getSettings, logActivity } from "./settings";
 
@@ -10,7 +10,8 @@ export type Payload =
   | { kind: "day_off"; from: string; to: string; reason: string }
   | { kind: "day_change"; day: string; counts: Record<string, number>; awayUserId: number | null; note: string }
   | { kind: "chore_save"; chore: ChoreDraft }
-  | { kind: "chore_delete"; choreId: number };
+  | { kind: "chore_delete"; choreId: number }
+  | { kind: "away"; userId: number; from: string; to: string; reason: string };
 
 /** Days off need everyone; everything else needs a majority. */
 export const needsEveryone = (kind: Payload["kind"]) => kind === "day_off";
@@ -124,6 +125,55 @@ export async function applyPayload(q: Q, payload: Payload) {
       await q("UPDATE chores SET active = FALSE WHERE id = $1", [payload.choreId]);
       await replanFrom(q, addDays(today, 1), horizon, settings.maxPerDay);
       return;
+    }
+    case "away": {
+      const from = payload.from > today ? payload.from : today;
+      if (from > payload.to) return;
+      await markAway(q, payload.userId, from, payload.to);
+      await replanFrom(q, from, horizon, settings.maxPerDay);
+      return;
+    }
+  }
+}
+
+/**
+ * Takes someone out of the rotation for [from, to]. Their planned chores go
+ * back into the pool, and they're credited with their usual share of turns
+ * for those days, so they don't owe a pile of catch-up chores when they're
+ * back (they weren't home making dishes either).
+ */
+async function markAway(q: Q, userId: number, from: string, to: string) {
+  for (const day of eachDay(from, to)) {
+    await q("INSERT INTO away (user_id, day) VALUES ($1, $2) ON CONFLICT DO NOTHING", [userId, day]);
+  }
+
+  const theirs = `SELECT id FROM assignments WHERE user_id = $1 AND day BETWEEN $2 AND $3 AND status = 'pending'`;
+  await q(
+    `UPDATE trades SET status = 'cancelled', resolved_at = now()
+      WHERE status IN ('pending', 'accepted') AND (from_assignment IN (${theirs}) OR to_assignment IN (${theirs}))`,
+    [userId, from, to],
+  );
+  await q(`DELETE FROM assignments WHERE id IN (${theirs})`, [userId, from, to]);
+
+  const chores = (await loadChores(q)).filter((c) => c.startDay <= to);
+  const overrides = await loadOverrides(q, from, to);
+  const daysOff = new Set(
+    (await q<{ day: string }>("SELECT day FROM days_off WHERE day BETWEEN $1 AND $2", [from, to])).map((r) => r.day),
+  );
+  for (const chore of chores) {
+    const [{ n, member }] = await q<{ n: number; member: boolean }>(
+      `SELECT COUNT(*)::int AS n, bool_or(cm.user_id = $2) AS member
+         FROM chore_members cm JOIN users u ON u.id = cm.user_id
+        WHERE cm.chore_id = $1 AND u.active AND u.role = 'member'`,
+      [chore.id, userId],
+    );
+    if (!member || !n) continue;
+    const slots = eachDay(from, to)
+      .filter((d) => d >= chore.startDay && !daysOff.has(d))
+      .reduce((sum, d) => sum + slotCount(chore, d, overrides), 0);
+    const share = Math.round(slots / n);
+    if (share) {
+      await q("UPDATE chore_members SET base = base + $1 WHERE chore_id = $2 AND user_id = $3", [share, chore.id, userId]);
     }
   }
 }

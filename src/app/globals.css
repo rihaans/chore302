@@ -270,3 +270,16 @@ textarea.input { height: auto; padding: 12px 14px; line-height: 1.45; resize: ve
 .skeleton { border-radius: 14px; background: var(--chip); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* ---------- top bar ---------- */
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -6px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 800; font-size: 18px; letter-spacing: -0.3px; }
+.brand-logo { width: 28px; height: 28px; border-radius: 8px; overflow: hidden; display: block; }
+.brand-logo svg { width: 100%; height: 100%; display: block; }
+.me-btn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px 0 8px;
+  border-radius: 22px; border: 1px solid var(--line); background: #fff; color: var(--ink);
+  text-decoration: none; font-weight: 600; font-size: 14px;
+}
+.me-btn .avatar { border-radius: 14px; }
+.away-line { padding: 8px 14px; font-size: 13px; color: var(--muted); border-top: 1px dashed var(--line); }

@@ -67,7 +67,7 @@ export default async function AdminPage() {
   };
 
   return (
-    <Shell user={user} badges={ctx.badges}>
+    <Shell user={user} badges={ctx.badges} topBar>
       <div className="stack" style={{ gap: 4 }}>
         <h1 className="h1">Admin</h1>
         <span className="muted">How the flat is doing. The roommates handle the rest.</span>
@@ -198,7 +198,7 @@ export default async function AdminPage() {
             <span className="grow" style={{ fontWeight: 600 }}>Set up chores</span>
             <Icon name="right" size={18} color="var(--muted)" />
           </Link>
-          <Link href="/feedback" className="list-row link" style={{ minHeight: 56 }}>
+          <Link href="/account" className="list-row link" style={{ minHeight: 56 }}>
             <Icon name="lock" size={22} />
             <span className="grow" style={{ fontWeight: 600 }}>My password &amp; sign out</span>
             <Icon name="right" size={18} color="var(--muted)" />

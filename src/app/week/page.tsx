@@ -21,7 +21,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
   const sunday = addDays(monday, 6);
   const isMember = user.role === "member";
 
-  const [rows, daysOff, notes, nudges] = await Promise.all([
+  const [rows, daysOff, notes, nudges, aways] = await Promise.all([
     db.query<Assignment>(`${ASSIGNMENT_SELECT} WHERE a.day BETWEEN $1 AND $2 ORDER BY a.day, c.sort, c.id, a.slot`, [monday, sunday]),
     db.query<{ day: string; reason: string }>("SELECT day, reason FROM days_off WHERE day BETWEEN $1 AND $2", [monday, sunday]),
     db.query<{ day: string; note: string }>("SELECT day, note FROM day_notes WHERE day BETWEEN $1 AND $2", [monday, sunday]),
@@ -33,7 +33,12 @@ export default async function WeekPage(props: PageProps<"/week">) {
         ORDER BY n.assignment_id, n.created_at DESC`,
       [user.id],
     ),
+    db.query<{ day: string; name: string }>(
+      "SELECT w.day, u.name FROM away w JOIN users u ON u.id = w.user_id WHERE w.day BETWEEN $1 AND $2 AND u.active ORDER BY u.name",
+      [monday, sunday],
+    ),
   ]);
+  const awayOn = (day: string) => aways.filter((w) => w.day === day).map((w) => (w.name === user.name ? "You" : w.name));
   const offMap = new Map(daysOff.map((d) => [d.day, d.reason]));
   const noteMap = new Map(notes.map((n) => [n.day, n.note]));
   const planned = settings.generatedThrough ?? today;
@@ -47,7 +52,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
   const here = qs({});
 
   return (
-    <Shell user={user} badges={ctx.badges}>
+    <Shell user={user} badges={ctx.badges} topBar>
       <div className="stack" style={{ gap: 14 }}>
         <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
           <div className="stack" style={{ gap: 2 }}>
@@ -143,6 +148,9 @@ export default async function WeekPage(props: PageProps<"/week">) {
                   </Link>
                 ) : null}
               </div>
+              {awayOn(day).length > 0 && (
+                <div className="away-line">Away: {awayOn(day).join(", ")}</div>
+              )}
               {!items.length && (
                 <div className="quiet-row" style={{ borderTop: "1px dashed var(--line)" }}>
                   {day > planned

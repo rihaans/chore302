@@ -1,14 +1,26 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { proposeDayOff } from "@/app/actions/house";
+import { proposeAway, proposeDayOff } from "@/app/actions/house";
 import type { FormState } from "@/app/actions/auth";
 import { SubmitButton } from "@/components/client";
 import { Icon } from "@/components/Icon";
 import { addDays, mondayOf, monthLabel, rangeLabel } from "@/lib/dates";
 
-export function DayOffForm({ today, start, voters }: { today: string; start: string | null; voters: number }) {
-  const [state, action] = useActionState<FormState, FormData>(proposeDayOff, {});
+/** Calendar range picker used for both "day off for everyone" and "I'm going away". */
+export function DayOffForm({
+  today,
+  start,
+  voters,
+  mode = "off",
+}: {
+  today: string;
+  start: string | null;
+  voters: number;
+  mode?: "off" | "away";
+}) {
+  const [state, action] = useActionState<FormState, FormData>(mode === "away" ? proposeAway : proposeDayOff, {});
+  const need = Math.floor(voters / 2) + 1;
   const [from, setFrom] = useState<string | null>(start);
   const [to, setTo] = useState<string | null>(start);
   const [month, setMonth] = useState(() => (start ?? today).slice(0, 7));
@@ -77,18 +89,31 @@ export function DayOffForm({ today, start, voters }: { today: string; start: str
 
       <div className="field">
         <label htmlFor="reason">Why?</label>
-        <input id="reason" name="reason" className="input" placeholder="e.g. Everyone's away for the weekend" maxLength={200} />
+        <input
+          id="reason"
+          name="reason"
+          className="input"
+          placeholder={mode === "away" ? "e.g. Going home for the weekend" : "e.g. Everyone's away for the weekend"}
+          maxLength={200}
+        />
       </div>
 
-      <p className="note-box">
-        <b>All {voters} must say yes.</b> If anyone says no, chores go ahead as normal. Days off don&apos;t use up anyone&apos;s turn.
-      </p>
+      {mode === "away" ? (
+        <p className="note-box">
+          <b>Needs {need} of {voters} to say yes</b> (yours counts). Once agreed, your chores on these days go to the others,
+          and you won&apos;t owe extra turns when you&apos;re back.
+        </p>
+      ) : (
+        <p className="note-box">
+          <b>All {voters} must say yes.</b> If anyone says no, chores go ahead as normal. Days off don&apos;t use up anyone&apos;s turn.
+        </p>
+      )}
 
       {state.error && <p className="error-box" role="alert">{state.error}</p>}
       <input type="hidden" name="from" value={from ?? ""} />
       <input type="hidden" name="to" value={to ?? ""} />
       <SubmitButton className="btn primary big block" disabled={!from} pendingText="Sending…">
-        {from && to ? `Ask everyone · ${rangeLabel(from, to)}` : "Pick a day"}
+        {from && to ? `${mode === "away" ? "Ask to be away" : "Ask everyone"} · ${rangeLabel(from, to)}` : "Pick a day"}
       </SubmitButton>
     </form>
   );

@@ -4,8 +4,9 @@ import { SubmitButton } from "@/components/client";
 import { Icon } from "@/components/Icon";
 import { Avatar, SectionTitle, Shell } from "@/components/ui";
 import { db } from "@/lib/db";
-import { stampLabel } from "@/lib/dates";
+import { shortDay, stampLabel } from "@/lib/dates";
 import { pageContext } from "@/lib/page";
+import { ASSIGNMENT_SELECT, slotName, type Assignment } from "@/lib/trades";
 
 export const metadata = { title: "Trades · chorbros" };
 
@@ -48,7 +49,15 @@ export default async function TradesPage() {
   const ctx = await pageContext({ role: "member" });
   const { user, today, settings } = ctx;
 
-  const [incoming, ready, outgoing, covers, history] = await Promise.all([
+  const [mine, incoming, ready, outgoing, covers, history] = await Promise.all([
+    db.query<Assignment>(
+      `${ASSIGNMENT_SELECT}
+        WHERE a.user_id = $1 AND a.status = 'pending' AND a.day >= $2
+          AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.status IN ('pending', 'accepted')
+                           AND (t.from_assignment = a.id OR t.to_assignment = a.id))
+        ORDER BY a.day, c.sort, a.slot LIMIT 10`,
+      [user.id, today],
+    ),
     db.query<TradeView>(`${TRADE_SELECT} WHERE t.status = 'pending' AND t.to_user = $1 ORDER BY t.created_at`, [user.id]),
     db.query<TradeView>(
       `${TRADE_SELECT} WHERE t.kind = 'spin' AND t.status = 'accepted' AND t.loser IS NULL AND (t.from_user = $1 OR t.to_user = $1)`,
@@ -79,7 +88,7 @@ export default async function TradesPage() {
     .filter((o) => o.n !== 0);
 
   return (
-    <Shell user={user} badges={ctx.badges}>
+    <Shell user={user} badges={ctx.badges} topBar>
       <h1 className="h1">Trades</h1>
 
       {ready.length > 0 && (
@@ -138,6 +147,31 @@ export default async function TradesPage() {
             </div>
           </article>
         ))}
+      </section>
+
+      <section className="stack">
+        <div className="stack" style={{ gap: 2 }}>
+          <SectionTitle>Swap, cover or spin one of yours</SectionTitle>
+          <span className="small muted">Tap a chore to trade it.</span>
+        </div>
+        <div className="card">
+          {mine.map((a) => (
+            <Link key={a.id} href={`/a/${a.id}`} className="list-row link">
+              <Icon name={a.icon} />
+              <span className="grow">
+                <span style={{ display: "block", fontWeight: 600 }}>
+                  {a.day === today ? "Today" : shortDay(a.day)} · {a.chore_name}
+                </span>
+                {slotName(a) && <span className="tiny muted">{slotName(a)}</span>}
+              </span>
+              <span className="tiny muted" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <Icon name="swap" size={16} /> <Icon name="userPlus" size={16} /> <Icon name="wheel" size={16} />
+              </span>
+              <Icon name="right" size={18} color="var(--muted)" />
+            </Link>
+          ))}
+          {!mine.length && <div className="quiet-row">No upcoming chores to trade.</div>}
+        </div>
       </section>
 
       {outgoing.length > 0 && (

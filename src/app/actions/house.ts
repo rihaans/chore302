@@ -63,6 +63,24 @@ export async function proposeDayOff(_prev: FormState, fd: FormData): Promise<For
   redirect(withMessage("/votes", result === "passed" ? "Passed. Enjoy the day off." : "Sent. Everyone has to say yes."));
 }
 
+export async function proposeAway(_prev: FormState, fd: FormData): Promise<FormState> {
+  const { user, today } = await actionContext({ role: "member" });
+  const from = String(fd.get("from") ?? "");
+  const to = String(fd.get("to") ?? "") || from;
+  if (!isDay(from) || !isDay(to)) return { error: "Pick the day you leave and the day you're back." };
+  if (from < today) return { error: "That's already in the past." };
+  if (to < from) return { error: "The last day is before the first." };
+  if (daysBetween(from, to) > 60) return { error: "Keep it to two months at most." };
+  const reason = text(fd, "reason");
+
+  const result = await db.tx((q) =>
+    createProposal(q, user.id, { kind: "away", userId: user.id, from, to, reason }, `${user.name} away · ${rangeLabel(from, to)}`, reason),
+  );
+  redirect(
+    withMessage("/votes", result === "passed" ? "Approved. Your chores for those days went to the others." : "Sent. Once the others agree, your chores are handed out."),
+  );
+}
+
 export async function proposeDayChange(_prev: FormState, fd: FormData): Promise<FormState> {
   const { user, today } = await actionContext({ role: "member" });
   const day = String(fd.get("day") ?? "");
@@ -90,16 +108,14 @@ export async function proposeDayChange(_prev: FormState, fd: FormData): Promise<
       changes.push(`${c.name} ${current} → ${value}`);
     }
   }
-  const away = fd.get("away") === "on";
-  if (!changes.length && !away) return { error: "Nothing changed yet. Use + and − to change the chores." };
-  if (away) changes.push(`${user.name} away`);
+  if (!changes.length) return { error: "Nothing changed yet. Use + and − to change the chores." };
 
   const reason = text(fd, "reason");
   const result = await db.tx((q) =>
     createProposal(
       q,
       user.id,
-      { kind: "day_change", day, counts, awayUserId: away ? user.id : null, note: reason },
+      { kind: "day_change", day, counts, awayUserId: null, note: reason },
       `${longDay(day)}: ${changes.join(", ")}`,
       reason,
     ),

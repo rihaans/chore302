@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Badges } from "@/lib/page";
 import type { User } from "@/lib/auth";
+import { LOGO_SVG } from "@/lib/logo";
 import { Icon } from "./Icon";
 import { Flash, TabLink } from "./client";
 
@@ -52,17 +53,35 @@ export function SectionTitle({ children }: { children: ReactNode }) {
   return <h2 className="section-title">{children}</h2>;
 }
 
+/** App bar on the main tabs: brand on the left, your account on the right. */
+function TopBar({ user }: { user: User }) {
+  return (
+    <div className="topbar">
+      <span className="brand">
+        <span className="brand-logo" dangerouslySetInnerHTML={{ __html: LOGO_SVG }} aria-hidden="true" />
+        chorbros
+      </span>
+      <Link href="/account" className="me-btn" aria-label="Your account and sign out">
+        <Avatar name={user.name} color={user.color} size="md" />
+        <span>{user.name}</span>
+      </Link>
+    </div>
+  );
+}
+
 /** Page wrapper with the bottom tab bar for signed-in screens. */
 export function Shell({
   user,
   badges,
   children,
   bare,
+  topBar,
 }: {
   user: User;
   badges: Badges;
   children: ReactNode;
   bare?: boolean;
+  topBar?: boolean;
 }) {
   const tabs =
     user.role === "admin"
@@ -80,7 +99,10 @@ export function Shell({
         ];
   return (
     <>
-      <main className={`page ${bare ? "bare" : ""}`}>{children}</main>
+      <main className={`page ${bare ? "bare" : ""}`}>
+        {topBar && <TopBar user={user} />}
+        {children}
+      </main>
       {!bare && (
         <nav className="tabbar" aria-label="Main">
           <div className="tabbar-inner">

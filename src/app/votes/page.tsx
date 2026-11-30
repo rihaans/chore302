@@ -25,6 +25,7 @@ const KIND_LABEL: Record<Payload["kind"], string> = {
   day_change: "Change a day",
   chore_save: "Change a chore",
   chore_delete: "Remove a chore",
+  away: "Going away",
 };
 
 function closesIn(date: Date) {
@@ -119,20 +120,28 @@ export default async function VotesPage() {
   };
 
   return (
-    <Shell user={user} badges={ctx.badges}>
+    <Shell user={user} badges={ctx.badges} topBar>
       <div className="stack" style={{ gap: 4 }}>
         <h1 className="h1">Votes</h1>
         <span className="muted">Changes to the plan, agreed together.</span>
       </div>
 
       {isMember && (
-        <div className="grid-2">
-          <Link href="/votes/day-off" className="btn primary" style={{ minHeight: 56 }}>
-            <Icon name="home" /> Days off
-          </Link>
-          <Link href="/chores" className="btn outline" style={{ minHeight: 56 }}>
-            <Icon name="list" /> Change a chore
-          </Link>
+        <div className="card">
+          {[
+            { href: "/votes/away", icon: "logout", title: "I'm going away", sub: "Your chores go to the others · majority" },
+            { href: "/votes/day-off", icon: "home", title: "Day off for everyone", sub: "No chores at all · everyone must agree" },
+            { href: "/chores", icon: "list", title: "Change a chore", sub: "Days, times or people · majority" },
+          ].map((o) => (
+            <Link key={o.href} href={o.href} className="list-row link" style={{ minHeight: 64 }}>
+              <Icon name={o.icon} size={22} />
+              <span className="grow">
+                <span style={{ display: "block", fontWeight: 700 }}>{o.title}</span>
+                <span className="tiny muted">{o.sub}</span>
+              </span>
+              <Icon name="right" size={18} color="var(--muted)" />
+            </Link>
+          ))}
         </div>
       )}
 

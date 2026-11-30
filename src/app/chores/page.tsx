@@ -24,7 +24,7 @@ export default async function ChoresPage() {
   );
 
   return (
-    <Shell user={user} badges={ctx.badges}>
+    <Shell user={user} badges={ctx.badges} topBar>
       <div className="stack" style={{ gap: 4 }}>
         <h1 className="h1">Chores</h1>
         <span className="muted">

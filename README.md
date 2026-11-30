@@ -12,7 +12,7 @@ A phone-first web app for a shared flat. *Chor* (thief) + *bros*: everyone tries
 ## Deploy (free): Vercel + Neon
 
 1. Push this repo to GitHub (already set up as `origin`).
-2. Go to [vercel.com/new](https://vercel.com/new), sign in with GitHub, and **Import** the `chore302` repo. Leave every setting as it is and press **Deploy**. The first deploy will show an error page until step 3 is done; that's expected.
+2. Go to [vercel.com/new](https://vercel.com/new), sign in with GitHub, and **Import** the `chorbros` repo. Leave every setting as it is and press **Deploy**. The first deploy will show an error page until step 3 is done; that's expected.
 3. In the Vercel project, open **Storage → Create Database → Neon (Postgres)**, choose the free plan, pick the region closest to the flat, and connect it to the project. This adds `DATABASE_URL` for you.
 4. Open **Deployments**, click **⋯ → Redeploy** on the latest one.
 5. Open your site's URL straight away. The first visit shows **Set up chorbros**: create your admin account. (Until you do, anyone with the link could, so do it right after deploying.)

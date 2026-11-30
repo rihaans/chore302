@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { daysBetween, isDay, longDay, rangeLabel, weekday } from "@/lib/dates";
 import { actionContext, withMessage } from "@/lib/page";
 import { logActivity } from "@/lib/settings";
-import { acceptTrade, createTrade, declineTrade, spinTrade, type TradeKind } from "@/lib/trades";
+import { acceptTrade, assignmentLabel, createTrade, declineTrade, getAssignment, spinTrade, type TradeKind } from "@/lib/trades";
 import { castVote, createProposal } from "@/lib/votes";
 import type { FormState } from "./auth";
 
@@ -121,6 +121,32 @@ export async function proposeDayChange(_prev: FormState, fd: FormData): Promise<
     ),
   );
   redirect(withMessage("/votes", result === "passed" ? "Passed. The day is updated." : "Sent for a vote."));
+}
+
+/** "I did it, I just forgot to tick it": everyone else has to agree. */
+export async function proposeMarkDone(fd: FormData) {
+  const { user } = await actionContext({ role: "member" });
+  const a = await getAssignment(db.query, num(fd, "assignment"));
+  const back = `/a/${num(fd, "assignment")}`;
+  if (!a || a.user_id !== user.id || a.status !== "missed") redirect(withMessage(back, "Only your own missed chores can be fixed."));
+  const open = await db.query(
+    "SELECT 1 FROM proposals WHERE status = 'open' AND kind = 'mark_done' AND (payload->>'assignmentId')::int = $1",
+    [a.id],
+  );
+  if (open.length) redirect(withMessage(back, "There's already a vote for this one."));
+
+  const result = await db.tx((q) =>
+    createProposal(
+      q,
+      user.id,
+      { kind: "mark_done", assignmentId: a.id, userId: user.id },
+      `${user.name} did ${assignmentLabel(a)}`,
+      text(fd, "reason"),
+    ),
+  );
+  redirect(
+    withMessage("/votes", result === "passed" ? "Fixed. It's marked done and the extra turn is gone." : "Sent. Everyone else has to say yes."),
+  );
 }
 
 export async function vote(fd: FormData) {

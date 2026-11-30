@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { markDone, nudge, undoDone } from "@/app/actions/chores";
+import { proposeMarkDone } from "@/app/actions/house";
+import { SubmitButton } from "@/components/client";
 import { Icon } from "@/components/Icon";
 import { BackLink, Shell } from "@/components/ui";
 import { db } from "@/lib/db";
@@ -20,6 +22,15 @@ export default async function AssignmentPage(props: PageProps<"/a/[id]">) {
   const isMember = user.role === "member";
   const pending = a.status === "pending";
   const openTrade = await openTradeFor(db.query, a.id);
+  const fixVote =
+    a.status === "missed"
+      ? (
+          await db.query<{ id: number }>(
+            "SELECT id FROM proposals WHERE status = 'open' AND kind = 'mark_done' AND (payload->>'assignmentId')::int = $1",
+            [a.id],
+          )
+        )[0]
+      : undefined;
   const name = slotName(a);
   const weekLink = mondayOf(a.day) === mondayOf(today) ? "/week" : `/week?w=${mondayOf(a.day)}`;
   const here = `/a/${a.id}`;
@@ -34,7 +45,7 @@ export default async function AssignmentPage(props: PageProps<"/a/[id]">) {
         <div
           style={{
             width: 56, height: 56, borderRadius: 14, display: "grid", placeItems: "center", flex: "none",
-            background: isMine ? "var(--blue-tint)" : "#fff", color: isMine ? "var(--blue)" : "var(--ink)",
+            background: isMine ? "var(--blue-tint)" : "var(--card)", color: isMine ? "var(--blue)" : "var(--ink)",
             border: isMine ? 0 : "1px solid var(--line)",
           }}
         >
@@ -61,6 +72,25 @@ export default async function AssignmentPage(props: PageProps<"/a/[id]">) {
           <button className="btn blue big block"><Icon name="check" strokeWidth={2.4} />Mark as done</button>
         </form>
       )}
+      {isMine && isMember && a.status === "missed" &&
+        (fixVote ? (
+          <p className="note-box">
+            <b>Vote sent.</b> Once everyone else says yes, this is marked done. <Link href="/votes">See votes</Link>
+          </p>
+        ) : (
+          <form action={proposeMarkDone} className="card pad">
+            <input type="hidden" name="assignment" value={a.id} />
+            <div className="stack" style={{ gap: 4 }}>
+              <b>Did it but forgot to tick?</b>
+              <span className="small muted">
+                Everyone else has to agree. Then it&apos;s marked done and the extra turn next week is removed.
+              </span>
+            </div>
+            <input name="reason" className="input" placeholder="Anything to add? (optional)" maxLength={200} aria-label="Note" />
+            <SubmitButton className="btn primary block" pendingText="Sending…">I did it. Ask the others</SubmitButton>
+          </form>
+        ))}
+
       {isMine && a.status === "done" && a.day === today && (
         <form action={undoDone}>
           <input type="hidden" name="assignment" value={a.id} />

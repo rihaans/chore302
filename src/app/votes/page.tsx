@@ -26,6 +26,7 @@ const KIND_LABEL: Record<Payload["kind"], string> = {
   chore_save: "Change a chore",
   chore_delete: "Remove a chore",
   away: "Going away",
+  mark_done: "Forgot to tick",
 };
 
 function closesIn(date: Date) {
@@ -104,7 +105,7 @@ export default async function VotesPage() {
               <input type="hidden" name="proposal" value={p.id} />
               <input type="hidden" name="answer" value="yes" />
               <SubmitButton className="btn primary block" pendingText="…">
-                {p.kind === "day_off" ? "Yes, day off" : "Yes"}
+                {p.kind === "day_off" ? "Yes, day off" : p.kind === "mark_done" ? "Yes, they did it" : "Yes"}
               </SubmitButton>
             </form>
           </div>

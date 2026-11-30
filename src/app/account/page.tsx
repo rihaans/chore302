@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { logout } from "@/app/actions/auth";
+import { setTheme } from "@/app/actions/prefs";
 import { PasswordForm } from "@/app/feedback/forms";
 import { Icon } from "@/components/Icon";
 import { Avatar, Shell } from "@/components/ui";
 import { pageContext } from "@/lib/page";
+import { getTheme } from "@/lib/theme";
 
 export const metadata = { title: "Account · chorbros" };
 
@@ -11,6 +13,7 @@ export default async function AccountPage() {
   const ctx = await pageContext();
   const { user } = ctx;
   const isMember = user.role === "member";
+  const theme = await getTheme();
 
   return (
     <Shell user={user} badges={ctx.badges} topBar>
@@ -42,6 +45,17 @@ export default async function AccountPage() {
           </Link>
         </div>
       )}
+
+      <section className="stack">
+        <h2 className="section-title">Appearance</h2>
+        <form action={setTheme} className="segmented" role="group" aria-label="Appearance">
+          {(["system", "light", "dark"] as const).map((t) => (
+            <button key={t} name="theme" value={t} className={theme === t ? "on" : ""} aria-pressed={theme === t}>
+              {t === "system" ? "Auto" : t === "light" ? "Light" : "Dark"}
+            </button>
+          ))}
+        </form>
+      </section>
 
       <PasswordForm />
 

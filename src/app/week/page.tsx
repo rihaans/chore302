@@ -21,7 +21,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
   const sunday = addDays(monday, 6);
   const isMember = user.role === "member";
 
-  const [rows, daysOff, notes, nudges, aways] = await Promise.all([
+  const [rows, daysOff, notes, nudges, aways, fixVotes] = await Promise.all([
     db.query<Assignment>(`${ASSIGNMENT_SELECT} WHERE a.day BETWEEN $1 AND $2 ORDER BY a.day, c.sort, c.id, a.slot`, [monday, sunday]),
     db.query<{ day: string; reason: string }>("SELECT day, reason FROM days_off WHERE day BETWEEN $1 AND $2", [monday, sunday]),
     db.query<{ day: string; note: string }>("SELECT day, note FROM day_notes WHERE day BETWEEN $1 AND $2", [monday, sunday]),
@@ -37,7 +37,11 @@ export default async function WeekPage(props: PageProps<"/week">) {
       "SELECT w.day, u.name FROM away w JOIN users u ON u.id = w.user_id WHERE w.day BETWEEN $1 AND $2 AND u.active ORDER BY u.name",
       [monday, sunday],
     ),
+    db.query<{ id: number }>(
+      "SELECT (payload->>'assignmentId')::int AS id FROM proposals WHERE status = 'open' AND kind = 'mark_done'",
+    ),
   ]);
+  const fixPending = new Set(fixVotes.map((v) => v.id));
   const awayOn = (day: string) => aways.filter((w) => w.day === day).map((w) => (w.name === user.name ? "You" : w.name));
   const offMap = new Map(daysOff.map((d) => [d.day, d.reason]));
   const noteMap = new Map(notes.map((n) => [n.day, n.note]));
@@ -94,7 +98,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
             ))}
           </span>
           <form action={dismissNudges}>
-            <button className="btn sm" style={{ background: "#fff" }}>OK</button>
+            <button className="btn sm">OK</button>
           </form>
         </div>
       )}
@@ -180,6 +184,10 @@ export default async function WeekPage(props: PageProps<"/week">) {
                     </Link>
                     {a.status === "done" ? (
                       <span className="check" aria-label="Done"><Icon name="check" strokeWidth={2.2} /></span>
+                    ) : a.status === "missed" && isMine && fixPending.has(a.id) ? (
+                      <span className="tag">Vote sent</span>
+                    ) : a.status === "missed" && isMine ? (
+                      <Link href={`/a/${a.id}`} className="btn sm" style={{ minHeight: 40, padding: "0 10px" }}>I did it</Link>
                     ) : a.status === "missed" ? (
                       <span className="check bad" aria-label="Missed"><Icon name="alert" strokeWidth={2} /></span>
                     ) : isMine && day <= today ? (

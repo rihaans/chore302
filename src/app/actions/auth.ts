@@ -46,7 +46,7 @@ export async function setup(_prev: FormState, fd: FormData): Promise<FormState> 
     const [{ n }] = await q<{ n: number }>("SELECT COUNT(*)::int AS n FROM users");
     if (n > 0) return null;
     const [row] = await q<{ id: number }>(
-      "INSERT INTO users (name, login, password_hash, role, color) VALUES ($1, $2, $3, 'admin', '#171717') RETURNING id",
+      "INSERT INTO users (name, login, password_hash, role, color) VALUES ($1, $2, $3, 'admin', '#78716C') RETURNING id",
       [name, loginKey(name), await hashPassword(password)],
     );
     await setSetting(q, "timezone", timezone);

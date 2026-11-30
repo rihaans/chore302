@@ -11,10 +11,14 @@ export type Payload =
   | { kind: "day_change"; day: string; counts: Record<string, number>; awayUserId: number | null; note: string }
   | { kind: "chore_save"; chore: ChoreDraft }
   | { kind: "chore_delete"; choreId: number }
-  | { kind: "away"; userId: number; from: string; to: string; reason: string };
+  | { kind: "away"; userId: number; from: string; to: string; reason: string }
+  | { kind: "mark_done"; assignmentId: number; userId: number };
 
-/** Days off need everyone; everything else needs a majority. */
-export const needsEveryone = (kind: Payload["kind"]) => kind === "day_off";
+/**
+ * Days off and "I did it, forgot to tick" need everyone; everything else
+ * needs a majority.
+ */
+export const needsEveryone = (kind: Payload["kind"]) => kind === "day_off" || kind === "mark_done";
 
 export const VOTE_DAYS = 3;
 
@@ -126,6 +130,10 @@ export async function applyPayload(q: Q, payload: Payload) {
       await replanFrom(q, addDays(today, 1), horizon, settings.maxPerDay);
       return;
     }
+    case "mark_done": {
+      await forgiveMissed(q, payload.assignmentId, today);
+      return;
+    }
     case "away": {
       const from = payload.from > today ? payload.from : today;
       if (from > payload.to) return;
@@ -133,6 +141,35 @@ export async function applyPayload(q: Q, payload: Payload) {
       await replanFrom(q, from, horizon, settings.maxPerDay);
       return;
     }
+  }
+}
+
+/**
+ * Turns a missed chore into a done one and drops the extra turn it caused.
+ * If that extra turn was already put on the plan (and nobody traded it),
+ * the slot goes back to whoever it originally belonged to.
+ */
+async function forgiveMissed(q: Q, assignmentId: number, today: string) {
+  const fixed = await q<{ id: number }>(
+    "UPDATE assignments SET status = 'done', done_at = now() WHERE id = $1 AND status = 'missed' RETURNING id",
+    [assignmentId],
+  );
+  if (!fixed.length) return;
+  const penalties = await q<{ id: number; applied_assignment_id: number | null }>(
+    "SELECT id, applied_assignment_id FROM penalties WHERE source_assignment_id = $1",
+    [assignmentId],
+  );
+  for (const p of penalties) {
+    if (p.applied_assignment_id) {
+      await q(
+        `UPDATE assignments SET user_id = rotation_user_id, is_penalty = FALSE, origin = 'auto'
+          WHERE id = $1 AND status = 'pending' AND is_penalty AND day >= $2
+            AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.status IN ('pending', 'accepted')
+                             AND (t.from_assignment = $1 OR t.to_assignment = $1))`,
+        [p.applied_assignment_id, today],
+      );
+    }
+    await q("DELETE FROM penalties WHERE id = $1", [p.id]);
   }
 }
 

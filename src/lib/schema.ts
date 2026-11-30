@@ -1,5 +1,8 @@
 // Idempotent schema, applied automatically the first time the app talks to
 // the database. Dates are stored as 'YYYY-MM-DD' text in the house timezone.
+// Bump SCHEMA_VERSION whenever SCHEMA changes so running apps re-apply it.
+export const SCHEMA_VERSION = "1";
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -173,4 +176,7 @@ INSERT INTO settings (key, value) VALUES
   ('penalty_on', '1'),
   ('timezone', 'UTC')
 ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO settings (key, value) VALUES ('schema_version', '${SCHEMA_VERSION}')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 `;

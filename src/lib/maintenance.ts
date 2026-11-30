@@ -4,12 +4,21 @@ import { applyPendingPenalties, generate } from "./scheduler";
 import { getSettings, logActivity, setSetting } from "./settings";
 
 /**
- * Brings the house up to date. Runs (cheaply) on every page load and before
- * every action, so there's no need for a cron job: missed chores get flagged
- * after midnight, expired votes close, and the plan always reaches the end of
- * next week.
+ * Brings the house up to date, so there's no need for a cron job: missed
+ * chores get flagged after midnight, expired votes close, and the plan always
+ * reaches the end of next week. Called on every page load and action, but
+ * the real work runs at most once a day (or when a vote has expired); the
+ * rest of the time it's a single quick check.
  */
 export async function runMaintenance(today: string) {
+  const [check] = await db.query<{ due: boolean }>(
+    `SELECT COALESCE((SELECT value FROM settings WHERE key = 'maint_day'), '') <> $1
+         OR COALESCE((SELECT value FROM settings WHERE key = 'generated_through'), '') < $2
+         OR EXISTS (SELECT 1 FROM proposals WHERE status = 'open' AND closes_at < now()) AS due`,
+    [today, horizonFor(today)],
+  );
+  if (!check.due) return;
+
   await db.tx(async (q) => {
     await q("SELECT pg_advisory_xact_lock(30202)");
     const settings = await getSettings(q);
@@ -25,6 +34,7 @@ export async function runMaintenance(today: string) {
       await setSetting(q, "generated_through", horizon);
     }
     await applyPendingPenalties(q, today, settings.maxPerDay);
+    await setSetting(q, "maint_day", today);
   });
 }
 

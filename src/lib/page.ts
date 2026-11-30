@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { getUser, type User } from "./auth";
 import { db } from "./db";
 import { todayIn } from "./dates";
@@ -39,29 +40,33 @@ async function badgesFor(user: User): Promise<Badges> {
  * up to date, and records that this person opened the app today.
  */
 export async function pageContext(opts: { role?: "admin" | "member" } = {}): Promise<PageCtx> {
-  const user = await getUser();
+  const [user, settings] = await Promise.all([getUser(), getSettings()]);
   if (!user) redirect("/login");
   if (opts.role && user.role !== opts.role) redirect(user.role === "admin" ? "/admin" : "/week");
 
-  const settings = await getSettings();
   const today = todayIn(settings.timezone);
-  await runMaintenance(today);
-  await db.query(
-    `INSERT INTO visits (user_id, day, count) VALUES ($1, $2, 1)
-     ON CONFLICT (user_id, day) DO UPDATE SET count = visits.count + 1`,
-    [user.id, today],
-  );
-  await db.query("UPDATE users SET last_seen_at = now() WHERE id = $1", [user.id]);
+  const [, badges] = await Promise.all([runMaintenance(today), badgesFor(user)]);
 
-  return { user, settings, today, badges: await badgesFor(user) };
+  // Usage tracking for the admin page; runs after the page is sent.
+  after(() =>
+    db.query(
+      `WITH v AS (
+         INSERT INTO visits (user_id, day, count) VALUES ($1, $2, 1)
+         ON CONFLICT (user_id, day) DO UPDATE SET count = visits.count + 1
+       )
+       UPDATE users SET last_seen_at = now() WHERE id = $1`,
+      [user.id, today],
+    ),
+  );
+
+  return { user, settings, today, badges };
 }
 
 /** For server actions: the signed-in user plus an up-to-date house. */
 export async function actionContext(opts: { role?: "admin" | "member" } = {}) {
-  const user = await getUser();
+  const [user, settings] = await Promise.all([getUser(), getSettings()]);
   if (!user) redirect("/login");
   if (opts.role && user.role !== opts.role) throw new Error("Not allowed");
-  const settings = await getSettings();
   const today = todayIn(settings.timezone);
   await runMaintenance(today);
   return { user, settings, today };

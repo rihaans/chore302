@@ -1,4 +1,4 @@
-import { SCHEMA } from "./schema";
+import { SCHEMA, SCHEMA_VERSION } from "./schema";
 
 /** Runs one SQL statement and returns its rows. */
 export type Q = <T>(text: string, params?: unknown[]) => Promise<T[]>;
@@ -12,13 +12,23 @@ type Driver = {
 // local database.
 const g = globalThis as unknown as { __c302db?: Promise<Driver> };
 
+/** One cheap query on cold start; the full schema only runs when it changed. */
+async function schemaIsCurrent(query: Q) {
+  try {
+    const rows = await query<{ value: string }>("SELECT value FROM settings WHERE key = 'schema_version'");
+    return rows[0]?.value === SCHEMA_VERSION;
+  } catch {
+    return false; // tables don't exist yet
+  }
+}
+
 function databaseUrl() {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
 }
 
 async function postgresDriver(url: string): Promise<Driver> {
   const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10_000 });
+  const pool = new Pool({ connectionString: url, max: 5, idleTimeoutMillis: 30_000 });
 
   const query: Q = async <T>(text: string, params?: unknown[]) =>
     (await pool.query(text, params)).rows as T[];
@@ -40,12 +50,14 @@ async function postgresDriver(url: string): Promise<Driver> {
     }
   };
 
-  // Several serverless instances can cold-start at once; the lock keeps
-  // CREATE TABLE IF NOT EXISTS from racing.
-  await tx(async (q) => {
-    await q("SELECT pg_advisory_xact_lock(30201)");
-    await q(SCHEMA);
-  });
+  if (!(await schemaIsCurrent(query))) {
+    // Several serverless instances can cold-start at once; the lock keeps
+    // CREATE TABLE IF NOT EXISTS from racing.
+    await tx(async (q) => {
+      await q("SELECT pg_advisory_xact_lock(30201)");
+      await q(SCHEMA);
+    });
+  }
   return { query, tx };
 }
 

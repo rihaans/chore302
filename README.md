@@ -31,8 +31,19 @@ npm run dev
 
 Open http://localhost:3000. Without `DATABASE_URL` it uses a built-in local database in `.data/` (delete that folder to start over).
 
-## How the rotation works
+## How chores are shared out
 
-Each chore keeps a turn count per person. Every slot goes to the eligible person with the fewest turns, and ties go to whoever is next in the chore's order, so normally it just walks the list. Anyone skipped (away, already has a chore that day, a "never give with" clash) has fewer turns and gets the next one they can take. Swaps, covers and wheel results change who *does* a slot, not whose turn it *was*, so trades never skew the rotation. Days off don't use up anyone's turn.
+Everyone gets the same number of chores over every **3-week cycle**, and the plan always covers three weeks ahead (this week and the two after it).
 
-The code is in [`src/lib/scheduler.ts`](src/lib/scheduler.ts). Plans are made through the end of next week and kept up to date on each visit, so no cron job is needed.
+- **Frequent chores** (like dishes) go to whoever has the fewest chores so far in the current cycle, then to whoever has had the fewest turns of that chore, then to whoever is next in the chore's order.
+- **Rare chores** (fewer slots a week than people, like cleaning twice a week) are picked first each day and go to whoever has had the fewest turns of that chore, so they rotate evenly instead of landing on whoever happens to be free.
+- Nobody gets more than one chore a day (the admin can change this), and "never give with" rules are respected.
+- Swaps, covers and wheel results change who *does* a slot, not whose turn it *was*, so they never skew the balance. A missed chore means one genuine extra turn the following week. Days off use up nobody's turn, and someone who's away is credited their share for those days.
+
+Example with 3 people, dishes twice a day (once on Sunday) and cleaning twice a week: every cycle each person does 13 dishes + 2 cleanings = 15 chores, which also works out to 5 a week.
+
+The code is in [`src/lib/scheduler.ts`](src/lib/scheduler.ts). Plans are kept up to date on each visit, so no cron job is needed for scheduling.
+
+## Reminders
+
+Each person can turn on phone notifications in **Account → Reminders** (on iPhone, add the app to the Home Screen first). They get a reminder around 9 am with their chores for the day, another around 10 pm for anything not ticked off, and nudges from roommates. The two daily reminders are Vercel Cron jobs in [`vercel.json`](vercel.json), with times in UTC set for India; adjust them if the house is elsewhere. Optionally set a `CRON_SECRET` environment variable in Vercel so only Vercel can trigger them.

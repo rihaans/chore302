@@ -7,6 +7,7 @@ export type ChoreDraft = {
   name: string;
   icon: ChoreIcon;
   counts: number[]; // Mon..Sun
+  effort: number; // how many "chores" one turn counts as in the weekly balance (1–3)
   slotNames: string[];
   memberIds: number[]; // in rotation order
   conflictIds: number[];

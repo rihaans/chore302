@@ -14,6 +14,7 @@ const BLANK: ChoreDraft = {
   name: "",
   icon: "plate",
   counts: [1, 1, 1, 1, 1, 1, 1],
+  effort: 1,
   slotNames: [],
   memberIds: [],
   conflictIds: [],
@@ -27,8 +28,8 @@ export default async function ChorePage(props: PageProps<"/chores/[id]">) {
 
   let draft = BLANK;
   if (!isNew) {
-    const [c] = await db.query<{ id: number; name: string; icon: ChoreIcon; counts: number[]; slot_names: string[] }>(
-      "SELECT id, name, icon, counts, slot_names FROM chores WHERE id = $1 AND active",
+    const [c] = await db.query<{ id: number; name: string; icon: ChoreIcon; counts: number[]; slot_names: string[]; effort: number }>(
+      "SELECT id, name, icon, counts, slot_names, effort FROM chores WHERE id = $1 AND active",
       [Number(id) || 0],
     );
     if (!c) notFound();
@@ -45,6 +46,7 @@ export default async function ChorePage(props: PageProps<"/chores/[id]">) {
       name: c.name,
       icon: c.icon,
       counts: c.counts,
+      effort: c.effort,
       slotNames: c.slot_names,
       memberIds: members.map((m) => m.user_id),
       conflictIds: conflicts.map((r) => r.other),

@@ -29,6 +29,7 @@ export function ChoreForm({
   const [name, setName] = useState(initial.name);
   const [icon, setIcon] = useState(initial.icon);
   const [counts, setCounts] = useState(initial.counts);
+  const [effort, setEffort] = useState(initial.effort ?? 1);
   const [slotNames, setSlotNames] = useState(initial.slotNames);
   const [order, setOrder] = useState<number[]>(initial.memberIds.filter((id) => people.some((p) => p.id === id)));
   const [conflicts, setConflicts] = useState<number[]>(initial.conflictIds);
@@ -47,6 +48,7 @@ export function ChoreForm({
     name,
     icon,
     counts,
+    effort,
     slotNames: slotNames.slice(0, maxSlots),
     memberIds: order,
     conflictIds: conflicts,
@@ -104,6 +106,25 @@ export function ChoreForm({
               onChange={(v) => setCounts((c) => c.map((n, j) => (j === i ? v : n)))}
             />
           ))}
+        </div>
+      </section>
+
+      <section className="stack">
+        <div className="stack" style={{ gap: 2 }}>
+          <h2 className="section-title">How hard is it?</h2>
+          <span className="small muted">
+            Harder chores count as more than one, so whoever does it gets fewer of the others that week.
+          </span>
+        </div>
+        <div className="card">
+          <Stepper
+            label="Counts as"
+            sub={effort === 1 ? "1 chore (normal)" : `${effort} chores`}
+            initial={effort}
+            min={1}
+            max={3}
+            onChange={setEffort}
+          />
         </div>
       </section>
 

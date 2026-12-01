@@ -80,14 +80,16 @@ function readDraft(fd: FormData): ChoreDraft | string {
     name,
     icon: ICONS.includes(d.icon as ChoreIcon) ? (d.icon as ChoreIcon) : "plate",
     counts,
+    effort: Math.max(1, Math.min(3, Math.floor(Number(d.effort) || 1))),
     slotNames: Array.isArray(d.slotNames) ? d.slotNames.slice(0, 6).map((s) => String(s ?? "").trim().slice(0, 20)) : [],
     memberIds,
     conflictIds: Array.isArray(d.conflictIds) ? [...new Set(d.conflictIds.map(Number).filter(Boolean))] : [],
   };
 }
 
-function countsSummary(counts: number[]) {
-  return counts.map((n, i) => `${WEEKDAYS[i]} ${n}`).join(", ");
+function countsSummary(draft: ChoreDraft) {
+  const days = draft.counts.map((n, i) => `${WEEKDAYS[i]} ${n}`).join(", ");
+  return draft.effort > 1 ? `${days}; counts as ${draft.effort}` : days;
 }
 
 export async function submitChore(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -116,8 +118,8 @@ export async function submitChore(_prev: FormState, fd: FormData): Promise<FormS
   }
 
   const summary = draft.id
-    ? `Change ${existingName}${existingName !== draft.name ? ` → ${draft.name}` : ""} (${countsSummary(draft.counts)})`
-    : `New chore: ${draft.name} (${countsSummary(draft.counts)})`;
+    ? `Change ${existingName}${existingName !== draft.name ? ` → ${draft.name}` : ""} (${countsSummary(draft)})`
+    : `New chore: ${draft.name} (${countsSummary(draft)})`;
   const result = await db.tx((q) => createProposal(q, user.id, { kind: "chore_save", chore: draft }, summary, String(fd.get("reason") ?? "").trim()));
   redirect(withMessage("/votes", result === "passed" ? "Passed straight away. The plan is updated." : "Sent for a vote."));
 }

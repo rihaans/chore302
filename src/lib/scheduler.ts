@@ -22,6 +22,9 @@ import { setSetting } from "./settings";
  * Per-chore turn counts start from a "base" set when someone joins, so
  * newcomers start level.
  *
+ * Harder chores can count as more than one (a chore's "effort"), so whoever
+ * does the cleaning that week gets fewer of the other chores.
+ *
  * Someone who's away is credited their share of each slot they miss, so they
  * aren't handed a pile of chores when they're back.
  *
@@ -32,7 +35,7 @@ import { setSetting } from "./settings";
  * so the penalty is genuinely an extra chore.
  */
 
-export type PlanChore = { id: number; counts: number[]; startDay: string; sort: number };
+export type PlanChore = { id: number; counts: number[]; startDay: string; sort: number; effort?: number };
 export type PlanMember = { userId: number; position: number; base: number };
 export type PlanExisting = {
   day: string;
@@ -111,12 +114,13 @@ export function plan(input: PlanInput): PlannedSlot[] {
     weekLoad.set(k, (weekLoad.get(k) ?? 0) + amount);
   };
   /** People away that day get their share of the slot, so they don't owe it later. */
+  const effortOf = new Map(input.chores.map((c) => [c.id, c.effort ?? 1]));
   const creditAway = (choreId: number, day: string) => {
     const members = (input.members.get(choreId) ?? []).filter((m) => input.activeUsers.has(m.userId));
     const awayIds = members.filter((m) => input.away.has(`${day}:${m.userId}`)).map((m) => m.userId);
     const present = members.length - awayIds.length;
     if (!awayIds.length || !present) return;
-    for (const u of awayIds) creditWeek(day, u, 1 / present);
+    for (const u of awayIds) creditWeek(day, u, (effortOf.get(choreId) ?? 1) / present);
   };
   const cmp = (a: number, b: number) => (Math.abs(a - b) < 1e-9 ? 0 : a - b);
 
@@ -193,7 +197,7 @@ export function plan(input: PlanInput): PlannedSlot[] {
       const n = slotCount(chore, day, input.overrides);
       for (let slot = 0; slot < n; slot++) {
         const e = existing.get(`${day}:${chore.id}:${slot}`);
-        if (e?.rotationUserId != null) creditWeek(day, e.rotationUserId, 1);
+        if (e?.rotationUserId != null) creditWeek(day, e.rotationUserId, chore.effort ?? 1);
         creditAway(chore.id, day);
       }
     }
@@ -212,7 +216,7 @@ export function plan(input: PlanInput): PlannedSlot[] {
         if (kept) {
           if (kept.rotationUserId != null) {
             bump(chore.id, kept.rotationUserId);
-            creditWeek(day, kept.rotationUserId, 1);
+            creditWeek(day, kept.rotationUserId, chore.effort ?? 1);
           }
           continue;
         }
@@ -225,7 +229,7 @@ export function plan(input: PlanInput): PlannedSlot[] {
         const doer = penalty ? penalty.userId : rotationUser;
         bump(chore.id, rotationUser);
         // Weekly totals follow whose turn it was, so a penalty stays a genuine extra chore.
-        creditWeek(day, rotationUser, 1);
+        creditWeek(day, rotationUser, chore.effort ?? 1);
         addLoad(day, doer, chore.id);
         out.push({
           day,
@@ -245,11 +249,11 @@ export function plan(input: PlanInput): PlannedSlot[] {
 // ---------------------------------------------------------------------------
 // Database side
 
-type ChoreRow = { id: number; counts: number[]; start_day: string; sort: number };
+type ChoreRow = { id: number; counts: number[]; start_day: string; sort: number; effort: number };
 
 export async function loadChores(q: Q): Promise<PlanChore[]> {
-  const rows = await q<ChoreRow>("SELECT id, counts, start_day, sort FROM chores WHERE active");
-  return rows.map((r) => ({ id: r.id, counts: r.counts, startDay: r.start_day, sort: r.sort }));
+  const rows = await q<ChoreRow>("SELECT id, counts, start_day, sort, effort FROM chores WHERE active");
+  return rows.map((r) => ({ id: r.id, counts: r.counts, startDay: r.start_day, sort: r.sort, effort: r.effort }));
 }
 
 export async function loadOverrides(q: Q, from: string, to: string) {

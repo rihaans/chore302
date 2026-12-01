@@ -224,15 +224,15 @@ export async function saveChore(q: Q, draft: ChoreDraft, today: string, horizon:
   const from = id ? addDays(today, 1) : today;
 
   if (id) {
-    await q("UPDATE chores SET name = $1, icon = $2, counts = $3::jsonb, slot_names = $4::jsonb, active = TRUE WHERE id = $5", [
-      draft.name, draft.icon, JSON.stringify(draft.counts), JSON.stringify(draft.slotNames), id,
+    await q("UPDATE chores SET name = $1, icon = $2, counts = $3::jsonb, slot_names = $4::jsonb, effort = $5, active = TRUE WHERE id = $6", [
+      draft.name, draft.icon, JSON.stringify(draft.counts), JSON.stringify(draft.slotNames), draft.effort ?? 1, id,
     ]);
   } else {
     const rows = await q<{ id: number }>(
-      `INSERT INTO chores (name, icon, counts, slot_names, start_day, sort)
-       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, (SELECT COALESCE(MAX(sort), 0) + 1 FROM chores))
+      `INSERT INTO chores (name, icon, counts, slot_names, start_day, effort, sort)
+       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, (SELECT COALESCE(MAX(sort), 0) + 1 FROM chores))
        RETURNING id`,
-      [draft.name, draft.icon, JSON.stringify(draft.counts), JSON.stringify(draft.slotNames), today],
+      [draft.name, draft.icon, JSON.stringify(draft.counts), JSON.stringify(draft.slotNames), today, draft.effort ?? 1],
     );
     id = rows[0].id;
   }

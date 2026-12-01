@@ -1,17 +1,29 @@
 import type { Q } from "./db";
-import { addDays, weekday } from "./dates";
+import { addDays, mondayOf, weekday } from "./dates";
 import { setSetting } from "./settings";
 
 /*
  * How turns are handed out
  * ------------------------
- * Each chore keeps a turn count per person (turns the rotation gave them,
- * plus a "base" set when they joined so newcomers start level). Every slot
- * goes to the eligible member with the fewest turns; ties go to whoever comes
- * next in the chore's order after the last person who had it. So with equal
- * counts it simply walks the order, and anyone who was skipped (away, already
- * has a chore that day, a "never give with" clash) has fewer turns and gets
- * the next one they can take.
+ * Every slot goes to an eligible person (not away, under the daily limit, no
+ * "never give with" clash). Which one depends on the chore:
+ *
+ * - Rare chores (fewer slots a week than people, e.g. cleaning twice a week)
+ *   can't be shared out within a week, so they're fair over time: they go to
+ *   whoever has had the fewest turns of that chore, then the fewest chores
+ *   this week. They're picked first each day so they don't just land on
+ *   whoever happens to be free.
+ * - Frequent chores (e.g. dishes) then fill in to level weekly totals: they go
+ *   to whoever has the fewest chores this week (Mon–Sun, all chores), then the
+ *   fewest turns of that chore.
+ *
+ * Remaining ties go to whoever comes next in the chore's order after the last
+ * person who had it, so with everything equal it simply walks the order.
+ * Per-chore turn counts start from a "base" set when someone joins, so
+ * newcomers start level.
+ *
+ * Someone who's away is credited their share of each slot they miss, so they
+ * aren't handed a pile of chores when they're back.
  *
  * Swaps, covers and wheel results change who does a slot but not whose turn
  * it was (rotation_user_id), so they never skew the rotation. A missed chore
@@ -43,6 +55,8 @@ export type PlanInput = {
   away: Set<string>; // `${day}:${userId}`
   existing: PlanExisting[]; // assignments already in [from, to] that we keep
   history: Map<string, number>; // `${choreId}:${userId}` -> rotation turns before `from`
+  /** Monday of `from`'s week; days from here up to `from` only count towards weekly totals. */
+  weekStart?: string;
   lastRotation: Map<number, number>; // chore -> last rotation user before `from`
   penalties: PlanPenalty[]; // not yet applied
   maxPerDay: number;
@@ -76,7 +90,35 @@ export function plan(input: PlanInput): PlannedSlot[] {
   const dayChores = new Map<string, Set<number>>();
   const existing = new Map(input.existing.map((e) => [`${e.day}:${e.choreId}:${e.slot}`, e]));
   const penalties = input.penalties.map((p) => ({ ...p, used: false }));
-  const chores = [...input.chores].sort((a, b) => a.sort - b.sort || a.id - b.id);
+  const perWeek = (c: PlanChore) => c.counts.reduce((sum, n) => sum + n, 0);
+  const rare = new Set(
+    input.chores
+      .filter((c) => perWeek(c) < (input.members.get(c.id) ?? []).filter((m) => input.activeUsers.has(m.userId)).length)
+      .map((c) => c.id),
+  );
+  // Rare chores first each day, rarest first; then the rest in their usual order.
+  const chores = [...input.chores].sort(
+    (a, b) =>
+      Number(rare.has(b.id)) - Number(rare.has(a.id)) ||
+      (rare.has(a.id) ? perWeek(a) - perWeek(b) : 0) ||
+      a.sort - b.sort ||
+      a.id - b.id,
+  );
+  const weekLoad = new Map<string, number>(); // `${monday}:${userId}` -> chores this week (whose turn it was)
+  const week = (day: string, userId: number) => weekLoad.get(`${mondayOf(day)}:${userId}`) ?? 0;
+  const creditWeek = (day: string, userId: number, amount: number) => {
+    const k = `${mondayOf(day)}:${userId}`;
+    weekLoad.set(k, (weekLoad.get(k) ?? 0) + amount);
+  };
+  /** People away that day get their share of the slot, so they don't owe it later. */
+  const creditAway = (choreId: number, day: string) => {
+    const members = (input.members.get(choreId) ?? []).filter((m) => input.activeUsers.has(m.userId));
+    const awayIds = members.filter((m) => input.away.has(`${day}:${m.userId}`)).map((m) => m.userId);
+    const present = members.length - awayIds.length;
+    if (!awayIds.length || !present) return;
+    for (const u of awayIds) creditWeek(day, u, 1 / present);
+  };
+  const cmp = (a: number, b: number) => (Math.abs(a - b) < 1e-9 ? 0 : a - b);
 
   const addLoad = (day: string, userId: number, choreId: number) => {
     const k = `${day}:${userId}`;
@@ -111,12 +153,16 @@ export function plan(input: PlanInput): PlannedSlot[] {
         // 0 = right after the last person, so ties walk the order
         distance: (index - lastIndex - 1 + members.length) % members.length,
         load: load.get(`${day}:${m.userId}`) ?? 0,
+        week: week(day, m.userId),
       }))
       .filter((m) => available(m.userId, day) && (!strict || canTake(m.userId, day, choreId)))
-      .sort((a, b) =>
-        strict
-          ? a.turns - b.turns || a.distance - b.distance
-          : a.load - b.load || a.turns - b.turns || a.distance - b.distance,
+      .sort(
+        (a, b) =>
+          (strict ? 0 : a.load - b.load) ||
+          (rare.has(choreId)
+            ? a.turns - b.turns || cmp(a.week, b.week)
+            : cmp(a.week, b.week) || a.turns - b.turns) ||
+          a.distance - b.distance,
       );
     return ranked[0]?.userId ?? null;
   };
@@ -139,6 +185,20 @@ export function plan(input: PlanInput): PlannedSlot[] {
     return p ?? null;
   };
 
+  // Earlier days of the first week: they only count towards weekly totals.
+  for (let day = input.weekStart ?? input.from; day < input.from; day = addDays(day, 1)) {
+    if (input.daysOff.has(day)) continue;
+    for (const chore of chores) {
+      if (chore.startDay > day) continue;
+      const n = slotCount(chore, day, input.overrides);
+      for (let slot = 0; slot < n; slot++) {
+        const e = existing.get(`${day}:${chore.id}:${slot}`);
+        if (e?.rotationUserId != null) creditWeek(day, e.rotationUserId, 1);
+        creditAway(chore.id, day);
+      }
+    }
+  }
+
   for (let day = input.from; day <= input.to; day = addDays(day, 1)) {
     if (input.daysOff.has(day)) continue;
     for (const e of input.existing) if (e.day === day && e.userId != null) addLoad(day, e.userId, e.choreId);
@@ -147,9 +207,13 @@ export function plan(input: PlanInput): PlannedSlot[] {
       if (chore.startDay > day) continue;
       const n = slotCount(chore, day, input.overrides);
       for (let slot = 0; slot < n; slot++) {
+        creditAway(chore.id, day);
         const kept = existing.get(`${day}:${chore.id}:${slot}`);
         if (kept) {
-          if (kept.rotationUserId != null) bump(chore.id, kept.rotationUserId);
+          if (kept.rotationUserId != null) {
+            bump(chore.id, kept.rotationUserId);
+            creditWeek(day, kept.rotationUserId, 1);
+          }
           continue;
         }
         const rotationUser = choose(chore.id, day, true) ?? choose(chore.id, day, false);
@@ -160,6 +224,8 @@ export function plan(input: PlanInput): PlannedSlot[] {
         const penalty = takePenalty(chore.id, day, rotationUser);
         const doer = penalty ? penalty.userId : rotationUser;
         bump(chore.id, rotationUser);
+        // Weekly totals follow whose turn it was, so a penalty stays a genuine extra chore.
+        creditWeek(day, rotationUser, 1);
         addLoad(day, doer, chore.id);
         out.push({
           day,
@@ -196,6 +262,8 @@ export async function loadOverrides(q: Q, from: string, to: string) {
 
 async function loadPlanInput(q: Q, from: string, to: string, maxPerDay: number): Promise<PlanInput> {
   const chores = await loadChores(q);
+  // Weekly totals need the days of `from`'s week that are already planned or done.
+  const weekStart = mondayOf(from);
 
   const memberRows = await q<{ chore_id: number; user_id: number; position: number; base: number }>(
     `SELECT cm.chore_id, cm.user_id, cm.position, cm.base
@@ -220,18 +288,18 @@ async function loadPlanInput(q: Q, from: string, to: string, maxPerDay: number):
     (await q<{ id: number }>("SELECT id FROM users WHERE active AND role = 'member'")).map((r) => r.id),
   );
   const daysOff = new Set(
-    (await q<{ day: string }>("SELECT day FROM days_off WHERE day BETWEEN $1 AND $2", [from, to])).map((r) => r.day),
+    (await q<{ day: string }>("SELECT day FROM days_off WHERE day BETWEEN $1 AND $2", [weekStart, to])).map((r) => r.day),
   );
-  const overrides = await loadOverrides(q, from, to);
+  const overrides = await loadOverrides(q, weekStart, to);
   const away = new Set(
-    (await q<{ day: string; user_id: number }>("SELECT day, user_id FROM away WHERE day BETWEEN $1 AND $2", [from, to])).map(
+    (await q<{ day: string; user_id: number }>("SELECT day, user_id FROM away WHERE day BETWEEN $1 AND $2", [weekStart, to])).map(
       (r) => `${r.day}:${r.user_id}`,
     ),
   );
   const existing = (
     await q<{ day: string; chore_id: number; slot: number; user_id: number | null; rotation_user_id: number | null }>(
       "SELECT day, chore_id, slot, user_id, rotation_user_id FROM assignments WHERE day BETWEEN $1 AND $2",
-      [from, to],
+      [weekStart, to],
     )
   ).map((r) => ({ day: r.day, choreId: r.chore_id, slot: r.slot, userId: r.user_id, rotationUserId: r.rotation_user_id }));
 
@@ -263,7 +331,7 @@ async function loadPlanInput(q: Q, from: string, to: string, maxPerDay: number):
   ).map((r) => ({ id: r.id, userId: r.user_id, choreId: r.chore_id, earliestDay: r.earliest_day }));
 
   return {
-    from, to, chores, members, conflicts, activeUsers, daysOff, overrides, away,
+    weekStart, from, to, chores, members, conflicts, activeUsers, daysOff, overrides, away,
     existing, history, lastRotation, penalties, maxPerDay,
   };
 }

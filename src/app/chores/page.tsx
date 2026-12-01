@@ -12,8 +12,8 @@ export default async function ChoresPage() {
   const { user } = ctx;
   const isAdmin = user.role === "admin";
 
-  const chores = await db.query<{ id: number; name: string; icon: string; counts: number[]; effort: number }>(
-    "SELECT id, name, icon, counts, effort FROM chores WHERE active ORDER BY sort, id",
+  const chores = await db.query<{ id: number; name: string; icon: string; counts: number[] }>(
+    "SELECT id, name, icon, counts FROM chores WHERE active ORDER BY sort, id",
   );
   const members = await db.query<{ chore_id: number; name: string; color: string }>(
     `SELECT cm.chore_id, u.name, u.color FROM chore_members cm JOIN users u ON u.id = cm.user_id
@@ -51,10 +51,7 @@ export default async function ChoresPage() {
                 </span>
                 <span className="grow">
                   <span style={{ display: "block", fontFamily: "var(--display)", fontWeight: 700, fontSize: 18 }}>{c.name}</span>
-                  <span className="tiny muted">
-                    {countsSummary(c.counts)}
-                    {c.effort > 1 ? ` · counts as ${c.effort}` : ""}
-                  </span>
+                  <span className="tiny muted">{countsSummary(c.counts)}</span>
                 </span>
                 <span style={{ display: "flex", gap: 3 }}>
                   {who.map((m, i) => <Avatar key={i} name={m.name} color={m.color} />)}

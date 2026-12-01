@@ -5,6 +5,8 @@ import { Person, Shell } from "@/components/ui";
 import { db } from "@/lib/db";
 import { addDays, eachDay, isDay, mondayOf, shortDay, weekLabel } from "@/lib/dates";
 import { pageContext } from "@/lib/page";
+import { vapidKeys } from "@/lib/push";
+import { RemindersBanner } from "@/components/Reminders";
 import { ASSIGNMENT_SELECT, slotName, type Assignment } from "@/lib/trades";
 
 export const metadata = { title: "Week · chorbros" };
@@ -85,6 +87,8 @@ export default async function WeekPage(props: PageProps<"/week">) {
         )}
       </div>
 
+      {isMember && <RemindersBanner publicKey={(await vapidKeys()).publicKey} />}
+
       {nudges.length > 0 && (
         <div className="banner" role="status">
           <Icon name="bell" size={22} />
@@ -158,7 +162,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
               {!items.length && (
                 <div className="quiet-row" style={{ borderTop: "1px dashed var(--line)" }}>
                   {day > planned
-                    ? "Not planned yet. Plans appear a week ahead."
+                    ? "Not planned yet. Plans appear 3 weeks ahead."
                     : mine && all.length
                       ? "Nothing for you"
                       : `No chores${note ? ` · ${note}` : ""}`}

@@ -23,7 +23,7 @@ export default async function AdminPage() {
   const monthStart = `${today.slice(0, 7)}-01`;
   const fortnight = eachDay(addDays(today, -13), today);
 
-  const [people, visits, stats, feedback, open, activity] = await Promise.all([
+  const [people, visits, stats, feedback, open, activity, reminders] = await Promise.all([
     db.query<{ id: number; name: string; color: string; active: boolean; last_seen_at: Date | null }>(
       "SELECT id, name, color, active, last_seen_at FROM users WHERE role = 'member' ORDER BY active DESC, created_at, id",
     ),
@@ -52,7 +52,9 @@ export default async function AdminPage() {
     db.query<{ at: Date; text: string; name: string | null }>(
       "SELECT a.at, a.text, u.name FROM activity a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.at DESC LIMIT 15",
     ),
+    db.query<{ user_id: number }>("SELECT DISTINCT user_id FROM push_subscriptions"),
   ]);
+  const remindersOn = new Set(reminders.map((r) => r.user_id));
 
   const active = people.filter((p) => p.active);
   const openedToday = new Set(visits.filter((v) => v.day === today).map((v) => v.user_id));
@@ -104,6 +106,9 @@ export default async function AdminPage() {
                     <span className="tiny" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, color: statusColor(p.last_seen_at) }}>
                       <span className="status-dot" />
                       {lastSeenLabel(p.last_seen_at, tz, today)}
+                    </span>
+                    <span className="tiny muted" style={{ display: "block" }}>
+                      Reminders {remindersOn.has(p.id) ? "on" : "off"}
                     </span>
                   </span>
                   <span className="tiny muted" style={{ textAlign: "right" }}>

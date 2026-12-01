@@ -5,6 +5,7 @@ import { refresh } from "next/cache";
 import { db } from "@/lib/db";
 import { horizonFor, WEEKDAYS } from "@/lib/dates";
 import { actionContext, withMessage } from "@/lib/page";
+import { pushToUser } from "@/lib/push";
 import { logActivity } from "@/lib/settings";
 import { assignmentLabel, getAssignment } from "@/lib/trades";
 import { applyPayload, createProposal, ICONS, saveChore, type ChoreDraft, type ChoreIcon } from "@/lib/votes";
@@ -51,6 +52,12 @@ export async function nudge(fd: FormData) {
   if (recent.length) redirect(withMessage(back(fd), `You already nudged ${a.user_name}. Give them a minute.`));
   await db.query("INSERT INTO nudges (from_user, to_user, assignment_id) VALUES ($1, $2, $3)", [user.id, a.user_id, a.id]);
   await logActivity(db.query, user.id, `nudged ${a.user_name} about ${assignmentLabel(a)}`);
+  await pushToUser(a.user_id, {
+    title: `${user.name} nudged you`,
+    body: `${assignmentLabel(a)} isn't done yet.`,
+    url: `/a/${a.id}`,
+    tag: `nudge-${a.id}`,
+  }).catch(() => 0);
   redirect(withMessage(back(fd), `Nudged ${a.user_name}.`));
 }
 
@@ -80,7 +87,6 @@ function readDraft(fd: FormData): ChoreDraft | string {
     name,
     icon: ICONS.includes(d.icon as ChoreIcon) ? (d.icon as ChoreIcon) : "plate",
     counts,
-    effort: Math.max(1, Math.min(3, Math.floor(Number(d.effort) || 1))),
     slotNames: Array.isArray(d.slotNames) ? d.slotNames.slice(0, 6).map((s) => String(s ?? "").trim().slice(0, 20)) : [],
     memberIds,
     conflictIds: Array.isArray(d.conflictIds) ? [...new Set(d.conflictIds.map(Number).filter(Boolean))] : [],
@@ -88,8 +94,7 @@ function readDraft(fd: FormData): ChoreDraft | string {
 }
 
 function countsSummary(draft: ChoreDraft) {
-  const days = draft.counts.map((n, i) => `${WEEKDAYS[i]} ${n}`).join(", ");
-  return draft.effort > 1 ? `${days}; counts as ${draft.effort}` : days;
+  return draft.counts.map((n, i) => `${WEEKDAYS[i]} ${n}`).join(", ");
 }
 
 export async function submitChore(_prev: FormState, fd: FormData): Promise<FormState> {

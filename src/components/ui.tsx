@@ -5,6 +5,7 @@ import type { User } from "@/lib/auth";
 import { LOGO_SVG } from "@/lib/logo";
 import { Icon } from "./Icon";
 import { Flash, TabLink } from "./client";
+import { ServiceWorker } from "./Reminders";
 
 export function Avatar({
   name,
@@ -117,6 +118,7 @@ export function Shell({
         </nav>
       )}
       <Flash />
+      <ServiceWorker />
     </>
   );
 }

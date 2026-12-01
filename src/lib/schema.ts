@@ -180,9 +180,6 @@ ON CONFLICT (key) DO NOTHING;
 -- v2: the admin's avatar was black, which vanished in dark mode.
 UPDATE users SET color = '#78716C' WHERE role = 'admin' AND color = '#171717';
 
--- v3: harder chores can count as more than one in the weekly balance.
-ALTER TABLE chores ADD COLUMN IF NOT EXISTS effort INT NOT NULL DEFAULT 1;
-
 -- v3: phones that asked for reminders.
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,

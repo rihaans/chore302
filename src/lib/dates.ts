@@ -63,9 +63,17 @@ export function eachDay(from: string, to: string): string[] {
   return out;
 }
 
-/** The scheduler plans through the Sunday of next week. */
+/** The scheduler always plans three weeks: this week and the two after it. */
 export function horizonFor(today: string): string {
-  return addDays(mondayOf(today), 13);
+  return addDays(mondayOf(today), 20);
+}
+
+export const CYCLE_DAYS = 21;
+
+/** First day of the 3-week cycle `day` falls in. Cycles start on `anchor` (a Monday). */
+export function cycleStart(day: string, anchor: string): string {
+  const weeks = Math.floor(daysBetween(anchor, mondayOf(day)) / 7);
+  return addDays(anchor, Math.floor(weeks / 3) * CYCLE_DAYS);
 }
 
 const dayNum = (day: string) => toDate(day).getUTCDate();

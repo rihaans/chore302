@@ -5,6 +5,8 @@ import { PasswordForm } from "@/app/feedback/forms";
 import { Icon } from "@/components/Icon";
 import { Avatar, Shell } from "@/components/ui";
 import { pageContext } from "@/lib/page";
+import { vapidKeys } from "@/lib/push";
+import { ReminderSettings } from "@/components/Reminders";
 import { getTheme } from "@/lib/theme";
 
 export const metadata = { title: "Account · chorbros" };
@@ -14,6 +16,7 @@ export default async function AccountPage() {
   const { user } = ctx;
   const isMember = user.role === "member";
   const theme = await getTheme();
+  const { publicKey } = await vapidKeys();
 
   return (
     <Shell user={user} badges={ctx.badges} topBar>
@@ -45,6 +48,11 @@ export default async function AccountPage() {
           </Link>
         </div>
       )}
+
+      <section className="stack">
+        <h2 className="section-title">Reminders</h2>
+        <ReminderSettings publicKey={publicKey} />
+      </section>
 
       <section className="stack">
         <h2 className="section-title">Appearance</h2>

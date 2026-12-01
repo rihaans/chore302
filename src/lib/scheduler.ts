@@ -5,26 +5,24 @@ import { setSetting } from "./settings";
 /*
  * How turns are handed out
  * ------------------------
- * Every slot goes to an eligible person (not away, under the daily limit, no
- * "never give with" clash). Which one depends on the chore:
+ * Each day is planned as a whole: every way of handing out that day's slots
+ * to the people who are around is scored, and the best one wins. In order of
+ * importance:
  *
- * - Rare chores (fewer slots a week than people, e.g. cleaning twice a week)
- *   can't be shared out within a week, so they're fair over time: they go to
- *   whoever has had the fewest turns of that chore, then the fewest chores
- *   this cycle. They're picked first each day so they don't just land on
- *   whoever happens to be free.
- * - Frequent chores (e.g. dishes) then fill in to level the totals: they go to
- *   whoever has the fewest chores in the current 3-week cycle (all chores
- *   together), then the fewest turns of that chore. Over each cycle everyone
- *   ends up with the same number of chores.
+ *   1. Hard rules: nobody over the daily limit (1 by default), no "never give
+ *      with" clashes. (Only broken if there's truly nobody else.)
+ *   2. Variety: nobody does the same slot two days running. If you had lunch
+ *      dishes yesterday you get dinner (or something else) today.
+ *   3. Rare chores (fewer slots a week than people, e.g. cleaning twice a
+ *      week) go to whoever has had the fewest turns of them, so they rotate
+ *      evenly.
+ *   4. Everyone ends each 3-week cycle with the same number of chores.
+ *   5. Frequent chores (e.g. dishes) are shared evenly by turn count.
+ *   6. Otherwise it walks each chore's order.
  *
- * Remaining ties go to whoever comes next in the chore's order after the last
- * person who had it, so with everything equal it simply walks the order.
  * Per-chore turn counts start from a "base" set when someone joins, so
- * newcomers start level.
- *
- * Someone who's away is credited their share of each slot they miss, so they
- * aren't handed a pile of chores when they're back.
+ * newcomers start level. Someone who's away is credited their share of each
+ * slot they miss, so they aren't handed a pile of chores when they're back.
  *
  * Swaps, covers and wheel results change who does a slot but not whose turn
  * it was (rotation_user_id), so they never skew the rotation. A missed chore
@@ -54,7 +52,7 @@ export type PlanInput = {
   daysOff: Set<string>;
   overrides: Map<string, number>; // `${day}:${choreId}` -> count
   away: Set<string>; // `${day}:${userId}`
-  existing: PlanExisting[]; // assignments already in [from, to] that we keep
+  existing: PlanExisting[]; // assignments already made (the day before `from` onwards) that we keep
   history: Map<string, number>; // `${choreId}:${userId}` -> rotation turns before `from`
   /** First Monday of the house's first 3-week cycle (cycles repeat from here). */
   cycleAnchor?: string;
@@ -73,6 +71,9 @@ export type PlannedSlot = {
   penaltyId: number | null;
 };
 
+/** How much each rule weighs when comparing ways to hand out a day. */
+const COST = { hardRule: 1000, sameSlotAsYesterday: 5, rareChoreTurn: 4, cycleTotal: 3, choreTurn: 1, order: 0.01 };
+
 export function slotCount(chore: PlanChore, day: string, overrides: Map<string, number>) {
   return overrides.get(`${day}:${chore.id}`) ?? chore.counts[weekday(day)] ?? 0;
 }
@@ -90,6 +91,9 @@ export function plan(input: PlanInput): PlannedSlot[] {
   const load = new Map<string, number>();
   const dayChores = new Map<string, Set<number>>();
   const existing = new Map(input.existing.map((e) => [`${e.day}:${e.choreId}:${e.slot}`, e]));
+  // Who actually does each slot, for the "not the same slot two days running" rule.
+  const doerOf = new Map<string, number>();
+  for (const e of input.existing) if (e.userId != null) doerOf.set(`${e.day}:${e.choreId}:${e.slot}`, e.userId);
   const penalties = input.penalties.map((p) => ({ ...p, used: false }));
   const perWeek = (c: PlanChore) => c.counts.reduce((sum, n) => sum + n, 0);
   const rare = new Set(
@@ -97,19 +101,13 @@ export function plan(input: PlanInput): PlannedSlot[] {
       .filter((c) => perWeek(c) < (input.members.get(c.id) ?? []).filter((m) => input.activeUsers.has(m.userId)).length)
       .map((c) => c.id),
   );
-  // Rare chores first each day, rarest first; then the rest in their usual order.
-  const chores = [...input.chores].sort(
-    (a, b) =>
-      Number(rare.has(b.id)) - Number(rare.has(a.id)) ||
-      (rare.has(a.id) ? perWeek(a) - perWeek(b) : 0) ||
-      a.sort - b.sort ||
-      a.id - b.id,
-  );
+  const chores = [...input.chores].sort((a, b) => a.sort - b.sort || a.id - b.id);
+
   // Chores per person in each 3-week cycle (counted for whose turn it was).
   const anchor = input.cycleAnchor ?? mondayOf(input.from);
   const cycleLoad = new Map<string, number>();
-  const week = (day: string, userId: number) => cycleLoad.get(`${cycleStart(day, anchor)}:${userId}`) ?? 0;
-  const creditWeek = (day: string, userId: number, amount: number) => {
+  const cycleTotal = (day: string, userId: number) => cycleLoad.get(`${cycleStart(day, anchor)}:${userId}`) ?? 0;
+  const creditCycle = (day: string, userId: number, amount: number) => {
     const k = `${cycleStart(day, anchor)}:${userId}`;
     cycleLoad.set(k, (cycleLoad.get(k) ?? 0) + amount);
   };
@@ -119,9 +117,8 @@ export function plan(input: PlanInput): PlannedSlot[] {
     const awayIds = members.filter((m) => input.away.has(`${day}:${m.userId}`)).map((m) => m.userId);
     const present = members.length - awayIds.length;
     if (!awayIds.length || !present) return;
-    for (const u of awayIds) creditWeek(day, u, 1 / present);
+    for (const u of awayIds) creditCycle(day, u, 1 / present);
   };
-  const cmp = (a: number, b: number) => (Math.abs(a - b) < 1e-9 ? 0 : a - b);
 
   const addLoad = (day: string, userId: number, choreId: number) => {
     const k = `${day}:${userId}`;
@@ -145,39 +142,89 @@ export function plan(input: PlanInput): PlannedSlot[] {
   const available = (userId: number, day: string) =>
     input.activeUsers.has(userId) && !input.away.has(`${day}:${userId}`);
 
-  const choose = (choreId: number, day: string, strict: boolean): number | null => {
-    const members = input.members.get(choreId) ?? [];
-    const lastUser = last.get(choreId);
-    const lastIndex = members.findIndex((m) => m.userId === lastUser);
-    const ranked = members
-      .map((m, index) => ({
-        userId: m.userId,
-        turns: turns.get(`${choreId}:${m.userId}`) ?? 0,
-        // 0 = right after the last person, so ties walk the order
-        distance: (index - lastIndex - 1 + members.length) % members.length,
-        load: load.get(`${day}:${m.userId}`) ?? 0,
-        week: week(day, m.userId),
-      }))
-      .filter((m) => available(m.userId, day) && (!strict || canTake(m.userId, day, choreId)))
-      .sort(
-        (a, b) =>
-          (strict ? 0 : a.load - b.load) ||
-          (rare.has(choreId)
-            ? a.turns - b.turns || cmp(a.week, b.week)
-            : cmp(a.week, b.week) || a.turns - b.turns) ||
-          a.distance - b.distance,
-      );
-    return ranked[0]?.userId ?? null;
+  /** Picks whose turn each open slot of the day is, by trying the combinations. */
+  const planDay = (day: string, open: { chore: PlanChore; slot: number }[]): (number | null)[] => {
+    const yesterday = addDays(day, -1);
+    const candidates = open.map(({ chore }) =>
+      (input.members.get(chore.id) ?? []).filter((m) => available(m.userId, day)).map((m) => m.userId),
+    );
+    const minTurns = new Map<number, number>();
+    for (const [i, { chore }] of open.entries()) {
+      const ts = candidates[i].map((u) => turns.get(`${chore.id}:${u}`) ?? 0);
+      if (ts.length) minTurns.set(chore.id, Math.min(...ts));
+    }
+    const everyone = [...new Set(candidates.flat())];
+    const minCycle = everyone.length ? Math.min(...everyone.map((u) => cycleTotal(day, u))) : 0;
+
+    const addedLoad = new Map<number, number>();
+    const addedTurns = new Map<string, number>();
+    const addedChores = new Map<number, number[]>();
+
+    const cost = (i: number, u: number) => {
+      const { chore, slot } = open[i];
+      let c = 0;
+      const today = (load.get(`${day}:${u}`) ?? 0) + (addedLoad.get(u) ?? 0);
+      if (today >= input.maxPerDay) c += COST.hardRule * (today - input.maxPerDay + 1);
+      const clashes = input.conflicts.get(chore.id);
+      if (clashes) {
+        const mine = [...(dayChores.get(`${day}:${u}`) ?? []), ...(addedChores.get(u) ?? [])];
+        if (mine.some((x) => clashes.has(x))) c += COST.hardRule;
+      }
+      if (doerOf.get(`${yesterday}:${chore.id}:${slot}`) === u) c += COST.sameSlotAsYesterday;
+      const extraTurns =
+        (turns.get(`${chore.id}:${u}`) ?? 0) + (addedTurns.get(`${chore.id}:${u}`) ?? 0) - (minTurns.get(chore.id) ?? 0);
+      c += (rare.has(chore.id) ? COST.rareChoreTurn : COST.choreTurn) * extraTurns;
+      c += COST.cycleTotal * (cycleTotal(day, u) + (addedLoad.get(u) ?? 0) - minCycle);
+      const members = input.members.get(chore.id) ?? [];
+      const lastIndex = members.findIndex((m) => m.userId === last.get(chore.id));
+      const index = members.findIndex((m) => m.userId === u);
+      c += COST.order * ((index - lastIndex - 1 + members.length) % members.length); // walks the order on ties
+      return c;
+    };
+
+    let best = Infinity;
+    let bestPick: (number | null)[] = open.map(() => null);
+    const pick: (number | null)[] = [];
+    const search = (i: number, total: number) => {
+      if (total >= best) return;
+      if (i === open.length) {
+        best = total;
+        bestPick = [...pick];
+        return;
+      }
+      if (!candidates[i].length) {
+        pick[i] = null;
+        search(i + 1, total);
+        return;
+      }
+      const choreId = open[i].chore.id;
+      const options = candidates[i].map((u) => ({ u, c: cost(i, u) })).sort((a, b) => a.c - b.c);
+      for (const { u, c } of options) {
+        pick[i] = u;
+        addedLoad.set(u, (addedLoad.get(u) ?? 0) + 1);
+        addedTurns.set(`${choreId}:${u}`, (addedTurns.get(`${choreId}:${u}`) ?? 0) + 1);
+        addedChores.set(u, [...(addedChores.get(u) ?? []), choreId]);
+        search(i + 1, total + c);
+        addedLoad.set(u, addedLoad.get(u)! - 1);
+        addedTurns.set(`${choreId}:${u}`, addedTurns.get(`${choreId}:${u}`)! - 1);
+        addedChores.set(u, addedChores.get(u)!.slice(0, -1));
+      }
+    };
+    search(0, 0);
+    return bestPick;
   };
 
-  const takePenalty = (choreId: number, day: string, rotationUser: number) => {
+  const takePenalty = (choreId: number, slot: number, day: string, rotationUser: number, busyToday: Set<number>) => {
     const members = new Set((input.members.get(choreId) ?? []).map((m) => m.userId));
+    const yesterdaysDoer = doerOf.get(`${addDays(day, -1)}:${choreId}:${slot}`);
     const candidates = penalties
       .filter(
         (p) =>
           !p.used &&
           p.earliestDay <= day &&
           p.userId !== rotationUser &&
+          p.userId !== yesterdaysDoer &&
+          !busyToday.has(p.userId) &&
           members.has(p.userId) &&
           available(p.userId, day) &&
           canTake(p.userId, day, choreId),
@@ -196,7 +243,7 @@ export function plan(input: PlanInput): PlannedSlot[] {
       const n = slotCount(chore, day, input.overrides);
       for (let slot = 0; slot < n; slot++) {
         const e = existing.get(`${day}:${chore.id}:${slot}`);
-        if (e?.rotationUserId != null) creditWeek(day, e.rotationUserId, 1);
+        if (e?.rotationUserId != null) creditCycle(day, e.rotationUserId, 1);
         creditAway(chore.id, day);
       }
     }
@@ -206,6 +253,7 @@ export function plan(input: PlanInput): PlannedSlot[] {
     if (input.daysOff.has(day)) continue;
     for (const e of input.existing) if (e.day === day && e.userId != null) addLoad(day, e.userId, e.choreId);
 
+    const open: { chore: PlanChore; slot: number }[] = [];
     for (const chore of chores) {
       if (chore.startDay > day) continue;
       const n = slotCount(chore, day, input.overrides);
@@ -215,31 +263,38 @@ export function plan(input: PlanInput): PlannedSlot[] {
         if (kept) {
           if (kept.rotationUserId != null) {
             bump(chore.id, kept.rotationUserId);
-            creditWeek(day, kept.rotationUserId, 1);
+            creditCycle(day, kept.rotationUserId, 1);
           }
-          continue;
+        } else {
+          open.push({ chore, slot });
         }
-        const rotationUser = choose(chore.id, day, true) ?? choose(chore.id, day, false);
-        if (rotationUser == null) {
-          out.push({ day, choreId: chore.id, slot, userId: null, rotationUserId: null, isPenalty: false, penaltyId: null });
-          continue;
-        }
-        const penalty = takePenalty(chore.id, day, rotationUser);
-        const doer = penalty ? penalty.userId : rotationUser;
-        bump(chore.id, rotationUser);
-        // Totals follow whose turn it was, so a penalty stays a genuine extra chore.
-        creditWeek(day, rotationUser, 1);
-        addLoad(day, doer, chore.id);
-        out.push({
-          day,
-          choreId: chore.id,
-          slot,
-          userId: doer,
-          rotationUserId: rotationUser,
-          isPenalty: !!penalty,
-          penaltyId: penalty?.id ?? null,
-        });
       }
+    }
+
+    const picks = planDay(day, open);
+    const busyToday = new Set(picks.filter((u): u is number => u != null));
+    for (const [i, { chore, slot }] of open.entries()) {
+      const rotationUser = picks[i];
+      if (rotationUser == null) {
+        out.push({ day, choreId: chore.id, slot, userId: null, rotationUserId: null, isPenalty: false, penaltyId: null });
+        continue;
+      }
+      const penalty = takePenalty(chore.id, slot, day, rotationUser, busyToday);
+      const doer = penalty ? penalty.userId : rotationUser;
+      bump(chore.id, rotationUser);
+      // Totals follow whose turn it was, so a penalty stays a genuine extra chore.
+      creditCycle(day, rotationUser, 1);
+      addLoad(day, doer, chore.id);
+      doerOf.set(`${day}:${chore.id}:${slot}`, doer);
+      out.push({
+        day,
+        choreId: chore.id,
+        slot,
+        userId: doer,
+        rotationUserId: rotationUser,
+        isPenalty: !!penalty,
+        penaltyId: penalty?.id ?? null,
+      });
     }
   }
   return out;
@@ -269,7 +324,10 @@ async function loadPlanInput(q: Q, from: string, to: string, maxPerDay: number):
   // days of the current cycle that are already planned or done.
   const [first] = await q<{ start: string | null }>("SELECT MIN(start_day) AS start FROM chores");
   const cycleAnchor = mondayOf(first?.start ?? from);
-  const periodStart = cycleStart(from, cycleAnchor);
+  // Also the day before `from`, so "not the same slot two days running" sees it.
+  const cycleFrom = cycleStart(from, cycleAnchor);
+  const dayBefore = addDays(from, -1);
+  const periodStart = dayBefore < cycleFrom ? dayBefore : cycleFrom;
 
   const memberRows = await q<{ chore_id: number; user_id: number; position: number; base: number }>(
     `SELECT cm.chore_id, cm.user_id, cm.position, cm.base

@@ -22,12 +22,6 @@ export const needsEveryone = (kind: Payload["kind"]) => kind === "day_off" || ki
 
 export const VOTE_DAYS = 3;
 
-/** A missed chore can be fixed for 48 hours after it was missed, i.e. up to two days after its day. */
-export const FIX_WINDOW_DAYS = 2;
-export const canStillFix = (choreDay: string, today: string) => choreDay >= addDays(today, -FIX_WINDOW_DAYS);
-/** The last day a missed chore can still be fixed. */
-export const lastFixDay = (choreDay: string) => addDays(choreDay, FIX_WINDOW_DAYS);
-
 export function required(kind: Payload["kind"], voters: number) {
   return needsEveryone(kind) ? voters : Math.floor(voters / 2) + 1;
 }
@@ -35,9 +29,8 @@ export function required(kind: Payload["kind"], voters: number) {
 export async function createProposal(q: Q, userId: number, payload: Payload, summary: string, reason: string) {
   const rows = await q<{ id: number }>(
     `INSERT INTO proposals (kind, payload, summary, reason, created_by, closes_at)
-     VALUES ($1, $2::jsonb, $3, $4, $5, now() + make_interval(hours => $6::int)) RETURNING id`,
-    // "Forgot to tick" has to be settled within 48 hours; everything else gets 3 days.
-    [payload.kind, JSON.stringify(payload), summary, reason, userId, payload.kind === "mark_done" ? 48 : VOTE_DAYS * 24],
+     VALUES ($1, $2::jsonb, $3, $4, $5, now() + make_interval(days => $6::int)) RETURNING id`,
+    [payload.kind, JSON.stringify(payload), summary, reason, userId, VOTE_DAYS],
   );
   const id = rows[0].id;
   await q("INSERT INTO votes (proposal_id, user_id, yes) VALUES ($1, $2, TRUE)", [id, userId]);

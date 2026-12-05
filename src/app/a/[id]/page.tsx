@@ -9,7 +9,6 @@ import { db } from "@/lib/db";
 import { longDay, mondayOf } from "@/lib/dates";
 import { pageContext } from "@/lib/page";
 import { getAssignment, openTradeFor, slotName } from "@/lib/trades";
-import { canStillFix, lastFixDay } from "@/lib/votes";
 
 export const metadata = { title: "Chore · chorbros" };
 
@@ -76,12 +75,7 @@ export default async function AssignmentPage(props: PageProps<"/a/[id]">) {
       {isMine && isMember && a.status === "missed" &&
         (fixVote ? (
           <p className="note-box">
-            <b>Vote sent.</b> Once everyone else says yes (they have 48 hours), this is marked done.{" "}
-            <Link href="/votes">See votes</Link>
-          </p>
-        ) : !canStillFix(a.day, today) ? (
-          <p className="note-box">
-            It&apos;s been more than 48 hours, so this one can&apos;t be changed any more.
+            <b>Vote sent.</b> Once everyone else says yes, this is marked done. <Link href="/votes">See votes</Link>
           </p>
         ) : (
           <form action={proposeMarkDone} className="card pad">
@@ -89,8 +83,7 @@ export default async function AssignmentPage(props: PageProps<"/a/[id]">) {
             <div className="stack" style={{ gap: 4 }}>
               <b>Did it but forgot to tick?</b>
               <span className="small muted">
-                You can ask until the end of <b style={{ color: "var(--ink)" }}>{longDay(lastFixDay(a.day))}</b>. Everyone else
-                has to confirm within 48 hours; then it&apos;s marked done and the extra turn next week is removed.
+                Everyone else has to agree. Then it&apos;s marked done and the extra turn next week is removed.
               </span>
             </div>
             <input name="reason" className="input" placeholder="Anything to add? (optional)" maxLength={200} aria-label="Note" />

@@ -55,6 +55,8 @@ export default async function AdminPage() {
     db.query<{ user_id: number }>("SELECT DISTINCT user_id FROM push_subscriptions"),
   ]);
   const remindersOn = new Set(reminders.map((r) => r.user_id));
+  const withReminders = people.filter((p) => p.active && remindersOn.has(p.id));
+  const withoutReminders = people.filter((p) => p.active && !remindersOn.has(p.id));
 
   const active = people.filter((p) => p.active);
   const openedToday = new Set(visits.filter((v) => v.day === today).map((v) => v.user_id));
@@ -92,6 +94,22 @@ export default async function AdminPage() {
 
       <section className="stack">
         <SectionTitle>Who&apos;s using it · last 14 days</SectionTitle>
+        {people.some((p) => p.active) && (
+          <div className="card pad" style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Icon name="bell" size={22} />
+            <span className="grow small">
+              <b>
+                Reminders on for {withReminders.length} of {withReminders.length + withoutReminders.length}
+              </b>
+              {withReminders.length > 0 && <>: {withReminders.map((p) => p.name).join(", ")}</>}
+              {withoutReminders.length > 0 && (
+                <span className="muted" style={{ display: "block" }}>
+                  Off: {withoutReminders.map((p) => p.name).join(", ")}. They can turn it on under their name → Reminders.
+                </span>
+              )}
+            </span>
+          </div>
+        )}
         <div className="card">
           {people.map((p) => {
             const s = stats.find((r) => r.user_id === p.id);
@@ -107,9 +125,15 @@ export default async function AdminPage() {
                       <span className="status-dot" />
                       {lastSeenLabel(p.last_seen_at, tz, today)}
                     </span>
-                    <span className="tiny muted" style={{ display: "block" }}>
-                      Reminders {remindersOn.has(p.id) ? "on" : "off"}
-                    </span>
+                    {p.active && (
+                      <span
+                        className={`tag ${remindersOn.has(p.id) ? "green" : ""}`}
+                        style={{ marginTop: 6, width: "fit-content" }}
+                      >
+                        <Icon name="bell" size={13} strokeWidth={2.2} />
+                        Reminders {remindersOn.has(p.id) ? "on" : "off"}
+                      </span>
+                    )}
                   </span>
                   <span className="tiny muted" style={{ textAlign: "right" }}>
                     <b style={{ color: "var(--ink)" }}>{s?.done ?? 0}</b> done

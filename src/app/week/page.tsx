@@ -5,6 +5,7 @@ import { Person, Shell } from "@/components/ui";
 import { db } from "@/lib/db";
 import { addDays, eachDay, isDay, mondayOf, shortDay, weekLabel } from "@/lib/dates";
 import { pageContext } from "@/lib/page";
+import { canStillFix } from "@/lib/votes";
 import { vapidKeys } from "@/lib/push";
 import { RemindersBanner } from "@/components/Reminders";
 import { ASSIGNMENT_SELECT, slotName, type Assignment } from "@/lib/trades";
@@ -190,7 +191,7 @@ export default async function WeekPage(props: PageProps<"/week">) {
                       <span className="check" aria-label="Done"><Icon name="check" strokeWidth={2.2} /></span>
                     ) : a.status === "missed" && isMine && fixPending.has(a.id) ? (
                       <span className="tag">Vote sent</span>
-                    ) : a.status === "missed" && isMine ? (
+                    ) : a.status === "missed" && isMine && isMember && canStillFix(a.day, today) ? (
                       <Link href={`/a/${a.id}`} className="btn sm" style={{ minHeight: 40, padding: "0 10px" }}>I did it</Link>
                     ) : a.status === "missed" ? (
                       <span className="check bad" aria-label="Missed"><Icon name="alert" strokeWidth={2} /></span>

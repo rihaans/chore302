@@ -7,7 +7,8 @@ import { daysBetween, isDay, longDay, rangeLabel, weekday } from "@/lib/dates";
 import { actionContext, withMessage } from "@/lib/page";
 import { logActivity } from "@/lib/settings";
 import { acceptTrade, assignmentLabel, createTrade, declineTrade, getAssignment, spinTrade, type TradeKind } from "@/lib/trades";
-import { castVote, createProposal } from "@/lib/votes";
+import { pushToUser } from "@/lib/push";
+import { canStillFix, castVote, createProposal } from "@/lib/votes";
 import type { FormState } from "./auth";
 
 const num = (fd: FormData, key: string) => Number(fd.get(key)) || 0;
@@ -125,7 +126,7 @@ export async function proposeDayChange(_prev: FormState, fd: FormData): Promise<
 
 /** "I did it, I just forgot to tick it": everyone else has to agree. */
 export async function proposeMarkDone(fd: FormData) {
-  const { user } = await actionContext({ role: "member" });
+  const { user, today } = await actionContext({ role: "member" });
   const a = await getAssignment(db.query, num(fd, "assignment"));
   const back = `/a/${num(fd, "assignment")}`;
   if (!a || a.user_id !== user.id || a.status !== "missed") redirect(withMessage(back, "Only your own missed chores can be fixed."));
@@ -134,6 +135,7 @@ export async function proposeMarkDone(fd: FormData) {
     [a.id],
   );
   if (open.length) redirect(withMessage(back, "There's already a vote for this one."));
+  if (!canStillFix(a.day, today)) redirect(withMessage(back, "It's been more than 48 hours, so this one can't be changed."));
 
   const result = await db.tx((q) =>
     createProposal(
@@ -144,14 +146,50 @@ export async function proposeMarkDone(fd: FormData) {
       text(fd, "reason"),
     ),
   );
+  if (result === "open") {
+    // Ask the others straight away: they have 48 hours to confirm.
+    const others = await db.query<{ id: number }>(
+      "SELECT id FROM users WHERE active AND role = 'member' AND id <> $1",
+      [user.id],
+    );
+    await Promise.all(
+      others.map((o) =>
+        pushToUser(o.id, {
+          title: `${user.name} forgot to tick a chore`,
+          body: `They say they did ${assignmentLabel(a)}. Can you confirm? You have 48 hours.`,
+          url: "/votes",
+          tag: `fix-${a.id}`,
+        }).catch(() => 0),
+      ),
+    );
+  }
   redirect(
-    withMessage("/votes", result === "passed" ? "Fixed. It's marked done and the extra turn is gone." : "Sent. Everyone else has to say yes."),
+    withMessage(
+      "/votes",
+      result === "passed" ? "Fixed. It's marked done and the extra turn is gone." : "Sent. The others have 48 hours to confirm.",
+    ),
   );
 }
 
 export async function vote(fd: FormData) {
   const { user } = await actionContext({ role: "member" });
-  const result = await db.tx((q) => castVote(q, num(fd, "proposal"), user.id, fd.get("answer") === "yes"));
+  const proposalId = num(fd, "proposal");
+  const result = await db.tx((q) => castVote(q, proposalId, user.id, fd.get("answer") === "yes"));
+  if (result !== "open") {
+    // Let whoever asked about a forgotten tick know how it went.
+    const [p] = await db.query<{ kind: string; created_by: number | null; summary: string }>(
+      "SELECT kind, created_by, summary FROM proposals WHERE id = $1",
+      [proposalId],
+    );
+    if (p?.kind === "mark_done" && p.created_by) {
+      await pushToUser(
+        p.created_by,
+        result === "passed"
+          ? { title: "Confirmed: marked as done", body: "Everyone agreed. No extra turn for you.", url: "/week", tag: `fixed-${proposalId}` }
+          : { title: "Not confirmed", body: "Someone said no, so it stays missed.", url: "/votes", tag: `fixed-${proposalId}` },
+      ).catch(() => 0);
+    }
+  }
   redirect(
     withMessage(
       "/votes",
